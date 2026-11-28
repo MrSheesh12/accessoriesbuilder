@@ -1,0 +1,201 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  BUCKETS,
+  bucketCounts,
+  flagLabel,
+  parseGrid,
+  parseMoney,
+} from '../lib/parse.js';
+import { SAMPLE_UPDATED, sampleGrid } from '../lib/sample.js';
+
+test('blank money stays unknown and is never coerced to zero', () => {
+  assert.equal(parseMoney(''), null);
+  assert.equal(parseMoney('   '), null);
+  assert.equal(parseMoney(null), null);
+  assert.equal(parseMoney(0), 0);
+  assert.equal(parseMoney('500.01'), 500.01);
+  assert.equal(parseMoney('$1,890.00'), 1890);
+
+  const { ros } = parseGrid([
+    ['last_updated', '2026-11-20T07:00:00-08:00'],
+    ['ro', 'labor_amount', 'parts_amount', 'line_total', 'ro_total'],
+    ['100', '', ' ', null, ''],
+  ]);
+  assert.equal(ros[0].lines[0].laborAmount, null);
+  assert.equal(ros[0].lines[0].partsAmount, null);
+  assert.equal(ros[0].roTotal, null);
+  assert.equal(ros[0].laborTotal, null);
+  assert.equal(ros[0].estGross, null);
+  assert.notEqual(ros[0].estGross, 0);
+});
+
+test('headers match by name, unknown columns are ignored, missing columns are empty', () => {
+  const { ros } = parseGrid([
+    ['Last Updated', '2026-11-01T15:00:00Z', 'ignored'],
+    ['customer', 'mystery_col', 'flags', 'ro', 'notes'],
+    ['Ada Brooks', 'secret-looking', 'no_prices; no_tech', '100', 'Call back'],
+  ]);
+  assert.equal(ros.length, 1);
+  assert.equal(ros[0].ro, '100');
+  assert.equal(ros[0].customer, 'Ada Brooks');
+  assert.equal(ros[0].notes, 'Call back');
+  assert.deepEqual(ros[0].flags, ['no_prices', 'no_tech']);
+  assert.equal(ros[0].vehicle, '');
+  assert.equal(ros[0].tech, '');
+  assert.equal(ros[0].daysOpen, null);
+  assert.equal(ros[0].laborTotal, null);
+  assert.equal(ros[0].customerUpdated, null);
+  assert.equal(ros[0].mystery_col, undefined);
+  assert.equal(JSON.stringify(ros[0]).includes('secret-looking'), false);
+});
+
+test('booleans, dates, lists, and numeric days parse from sheet cells', () => {
+  const { lastUpdated, ros } = parseGrid([
+    ['last_updated', '2026-11-20T07:00:00-08:00'],
+    ['ro', 'days_open', 'customer_updated', 'return_needed', 'shipped_to_customer', 'open_date', 'part_numbers', 'flags'],
+    ['7', '7', 'TRUE', 'FALSE', true, 46000, 'AAA; BBB', 'wrong_labor_type;; photo_requested'],
+  ]);
+  assert.equal(lastUpdated, '2026-11-20T07:00:00-08:00');
+  assert.equal(ros[0].daysOpen, 7);
+  assert.equal(ros[0].customerUpdated, true);
+  assert.equal(ros[0].returnNeeded, false);
+  assert.equal(ros[0].shippedToCustomer, true);
+  assert.match(ros[0].openDate, /^\d{4}-\d{2}-\d{2}$/);
+  assert.deepEqual(ros[0].partNumbers, ['AAA', 'BBB']);
+  assert.deepEqual(ros[0].flags, ['wrong_labor_type', 'photo_requested']);
+  assert.equal(flagLabel('wrong_labor_type'), 'Wrong labor type');
+  assert.equal(flagLabel('photo_requested'), 'Photo Requested');
+});
+
+test('line rows group into one repair order and totals skip unknown money', () => {
+  const { ros } = parseGrid([
+    ['last_updated', '2026-11-20T07:00:00-08:00'],
+    ['ro', 'customer', 'line_no', 'line_title', 'labor_type', 'labor_amount', 'parts_amount', 'line_total', 'ro_total', 'tech', 'flags', 'part_numbers', 'chat_last'],
+    ['55', 'First Name', '2', 'Second job', 'IAM', 10, 5, 15, 15, 'Randy', 'no_tech', 'P-2', 'Later note'],
+    ['55', '', '1', 'First job', 'CAMT', '', 1, '', '', '', 'no_prices', 'P-1', 'Earlier note'],
+    ['56', 'Other', '1', 'Only', 'IAM', 0, 0, 0, 0, 'Alex Kim', '', 'P-9', ''],
+  ]);
+  assert.equal(ros.length, 2);
+  const grouped = ros.find((ro) => ro.ro === '55');
+  assert.equal(grouped.customer, 'First Name');
+  assert.equal(grouped.tech, 'Randy');
+  assert.deepEqual(grouped.lines.map((line) => line.lineNo), ['1', '2']);
+  assert.equal(grouped.lines[0].title, 'First job');
+  assert.equal(grouped.lines[0].laborType, 'CAMT');
+  assert.equal(grouped.laborTotal, null);
+  assert.equal(grouped.estGross, null);
+  assert.equal(grouped.partsTotal, 6);
+  assert.equal(grouped.roTotal, 15);
+  assert.deepEqual(grouped.flags, ['no_tech', 'no_prices']);
+  assert.deepEqual(grouped.partNumbers, ['P-2', 'P-1']);
+  assert.equal(grouped.chatLast, 'Earlier note');
+  const zero = ros.find((ro) => ro.ro === '56');
+  assert.equal(zero.laborTotal, 0);
+  assert.equal(zero.estGross, 0);
+  assert.equal(zero.roTotal, 0);
+});
+
+test('bucket counts follow the shop order and flags count repair orders once', () => {
+  const { ros } = parseGrid(sampleGrid());
+  const counts = bucketCounts(ros);
+  assert.deepEqual(counts.map((bucket) => bucket.label), [...BUCKETS, 'Flags']);
+  assert.deepEqual(counts.map((bucket) => bucket.count), [0, 1, 1, 1, 0, 2, 1, 1, 6]);
+  assert.equal(counts.find((bucket) => bucket.label === 'Needs pricing').count, 0);
+  assert.equal(counts.find((bucket) => bucket.label === 'Scheduled').count, 0);
+});
+
+test('within a bucket, the oldest days open come first', () => {
+  const { ros } = parseGrid([
+    ['last_updated', '2026-11-20T07:30:00-08:00'],
+    ['ro', 'days_open', 'flags', 'bucket'],
+    ['1', 1, 'no_prices', 'Needs pricing'],
+    ['2', 9, '', 'Needs pricing'],
+    ['3', '', 'unpaid_7d', 'Needs pricing'],
+    ['4', 40, '', 'Scheduled'],
+  ]);
+  assert.deepEqual(ros.filter((ro) => ro.bucket === 'Needs pricing').map((ro) => ro.ro), ['2', '1', '3']);
+  assert.deepEqual(ros.map((ro) => ro.ro), ['4', '2', '1', '3']);
+});
+
+test('sample board models the two source repair orders and covers every bucket', () => {
+  const { lastUpdated, ros } = parseGrid(sampleGrid());
+  assert.equal(lastUpdated, SAMPLE_UPDATED);
+  assert.equal(ros.length, 7);
+  assert.equal(ros.some((ro) => ro.bucket === 'Needs pricing'), false);
+  assert.equal(ros.some((ro) => ro.bucket === 'Scheduled'), false);
+
+  const approval = ros.find((ro) => ro.ro === '930773');
+  assert.equal(approval.bucket, 'Approval & Waiting');
+  assert.equal(approval.vehicle, 'Silverado');
+  assert.equal(approval.vehicleModel, 'Silverado');
+  assert.equal(approval.tech, 'Randy');
+  assert.equal(approval.lines[0].title, 'UPFIT mud flaps');
+  assert.equal(approval.lines[0].laborType, 'IAM');
+  assert.equal(approval.lines[0].partsAmount, 49.99);
+  assert.equal(approval.lines[0].laborAmount, 500.01);
+  assert.equal(approval.roTotal, 550);
+  assert.equal(approval.estGross, 500.01);
+  assert.deepEqual(approval.flags, []);
+
+  const dispatch = ros.find((ro) => ro.ro === '930951');
+  assert.equal(dispatch.bucket, 'Dispatch / In progress');
+  assert.equal(dispatch.vehicle, '2022 F-150');
+  assert.equal(dispatch.vehicleModel, 'F-150');
+  assert.equal(dispatch.daysOpen, 7);
+  assert.equal(dispatch.lines[0].title, 'UPLIFT2 soft roll-up tonneau');
+  assert.equal(dispatch.lines[0].laborType, 'CAMT');
+  assert.equal(dispatch.lines[0].laborAmount, null);
+  assert.equal(dispatch.lines[0].partsAmount, null);
+  assert.equal(dispatch.roTotal, null);
+  assert.equal(dispatch.estGross, null);
+  assert.deepEqual(dispatch.flags, ['wrong_labor_type', 'no_prices']);
+
+  const ordered = ros.find((ro) => ro.ro === '931088');
+  assert.equal(ordered.lines.length, 3);
+  assert.equal(ordered.roTotal, null);
+  assert.equal(ordered.cardTotal, 150.5);
+  assert.equal(ordered.paymentStatus, 'Partial');
+  assert.equal(ordered.paymentCheckedDate, '2026-11-10');
+  assert.equal(ordered.salesperson, '');
+  assert.equal(ordered.partsStatus, null);
+
+  const paid = ros.find((ro) => ro.ro === '931301');
+  assert.equal(paid.paymentStatus, 'Paid');
+  assert.equal(paid.cardTotal, 0);
+  assert.equal(paid.lines[0].lineTotal, 0);
+  assert.equal(paid.lines[1].lineTotal, null);
+
+  const placeholder = ros.find((ro) => ro.ro === '931410');
+  assert.equal(placeholder.customer, '');
+  assert.ok(placeholder.flags.includes('placeholder_customer'));
+  assert.equal(flagLabel('placeholder_customer'), 'Placeholder customer (find real buyer)');
+
+  const blankVehicle = ros.find((ro) => ro.ro === '931502');
+  assert.equal(blankVehicle.vehicle, '');
+  assert.equal(blankVehicle.salesperson, '');
+  assert.equal(blankVehicle.partsStatus, null);
+
+  const names = ros.flatMap((ro) => [ro.customer, ro.advisor, ro.salesperson, ro.tech]);
+  for (const name of names) {
+    assert.equal(/\b(landon|sheesh)\b/i.test(name), false);
+  }
+});
+
+test('a 3-line repair order is one card and a bad row does not crash', () => {
+  const parsed = parseGrid([
+    ['last_updated', '2026-11-20T07:42:00-08:00'],
+    ['ro', 'line_no', 'line_total', 'ro_total', 'bucket'],
+    ['77', '1', 10, '', 'Needs pricing'],
+    'not-a-row',
+    ['77', '2', 20, '', 'Needs pricing'],
+    ['77', '3', 30.25, '', 'Needs pricing'],
+  ]);
+  assert.equal(parsed.ros.length, 1);
+  assert.equal(parsed.ros[0].lines.length, 3);
+  assert.equal(parsed.ros[0].cardTotal, 60.25);
+  assert.equal(bucketCounts(parsed.ros)[0].count, 1);
+  assert.ok(parsed.warnings.some((warning) => warning.startsWith('Row ')));
+  assert.equal(parsed.warnings.some((warning) => warning.includes('not-a-row')), false);
+  assert.ok(parsed.warnings.some((warning) => warning.startsWith('Missing column:')));
+});

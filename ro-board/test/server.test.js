@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+process.env.DEMO_MODE = '1';
+process.env.APP_PASSCODE = 'test-pass';
+process.env.SESSION_SECRET = 'test-secret-test-secret';
+process.env.SHEET_TAB = '';
+
+const { createServer } = await import(`../server.js?case=server`);
+
+test('health, passcode, and cached board stay private', async (t) => {
+  const server = createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+
+  const health = await fetch(`${base}/healthz`);
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { ok: true });
+
+  const locked = await fetch(`${base}/api/board`);
+  assert.equal(locked.status, 401);
+
+  const wrong = await fetch(`${base}/api/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ passcode: 'nope' }),
+  });
+  assert.equal(wrong.status, 401);
+
+  const login = await fetch(`${base}/api/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ passcode: 'test-pass' }),
+  });
+  assert.equal(login.status, 200);
+  const setCookie = login.headers.getSetCookie()[0];
+  assert.match(setCookie, /ro_session=/);
+  assert.match(setCookie, /HttpOnly/i);
+  assert.match(setCookie, /Max-Age=2592000/);
+  assert.match(setCookie, /Secure/i);
+  assert.equal(wrong.headers.getSetCookie().length, 0);
+  const cookie = setCookie.split(';')[0];
+
+  const first = await fetch(`${base}/api/board`, { headers: { cookie } });
+  assert.equal(first.status, 200);
+  const board = await first.json();
+  assert.equal(board.fromCache, false);
+  assert.equal(board.stale, true);
+  assert.equal(board.ros.find((ro) => ro.ro === '930773').tech, 'Randy');
+  assert.equal(board.ros.find((ro) => ro.ro === '930951').roTotal, null);
+
+  const second = await fetch(`${base}/api/board`, { headers: { cookie } });
+  assert.equal((await second.json()).fromCache, true);
+  const refreshed = await fetch(`${base}/api/board?refresh=1`, { headers: { cookie } });
+  assert.equal((await refreshed.json()).fromCache, false);
+
+  const page = await fetch(base);
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.match(html, /RO Board/);
+  assert.match(html, /noindex/);
+  assert.match(page.headers.get('x-robots-tag'), /noindex/);
+
+  const hidden = await fetch(`${base}/private-page`, { redirect: 'manual' });
+  assert.equal(hidden.status, 302);
+  assert.equal(hidden.headers.get('location'), '/');
+
+  const logout = await fetch(`${base}/api/logout`, { method: 'POST', headers: { cookie } });
+  assert.equal(logout.status, 200);
+  assert.match(logout.headers.getSetCookie()[0], /Max-Age=0/);
+  const after = await fetch(`${base}/api/board`, { headers: { cookie } });
+  assert.equal(after.status, 401);
+});

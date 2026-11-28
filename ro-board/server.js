@@ -1,0 +1,322 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { COOKIE_MAX_AGE, COOKIE_NAME, createAuth, readCookie } from './lib/auth.js';
+import { bucketCounts, filterOptions, FLAG_LABELS, parseGrid } from './lib/parse.js';
+import { sampleGrid } from './lib/sample.js';
+import { fetchSheetGrid } from './lib/sheets.js';
+import { isSnapshotStale } from './public/view.js';
+
+const root = path.dirname(fileURLToPath(import.meta.url));
+loadLocalEnv(path.join(root, '.env'));
+const publicDir = path.join(root, 'public');
+const CACHE_MS = 5 * 60 * 1000;
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.webmanifest': 'application/manifest+json',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+};
+
+const PUBLIC_FILES = new Set([
+  '/',
+  '/index.html',
+  '/styles.css',
+  '/app.js',
+  '/view.js',
+  '/manifest.webmanifest',
+  '/sw.js',
+  '/apple-touch-icon.png',
+  '/icon-192.png',
+  '/icon-512.png',
+]);
+
+const demo = /^(1|true|yes)$/i.test(String(process.env.DEMO_MODE || '').trim());
+const auth = process.env.SESSION_SECRET
+  ? createAuth({
+    secret: process.env.SESSION_SECRET,
+    passcode: process.env.APP_PASSCODE || '',
+  })
+  : null;
+
+let cache = null;
+
+export function createServer() {
+  return http.createServer((req, res) => {
+    handle(req, res).catch((error) => {
+      console.error(`request failed: ${error.code || 'error'}`);
+      if (!res.headersSent) sendJson(res, 500, { error: 'error' });
+    });
+  });
+}
+
+async function handle(req, res) {
+  const url = new URL(req.url || '/', 'http://localhost');
+  if (req.method === 'GET' && url.pathname === '/healthz') {
+    return sendJson(res, 200, { ok: true });
+  }
+  if (req.method === 'POST' && url.pathname === '/api/login') {
+    return login(req, res);
+  }
+  if (req.method === 'POST' && url.pathname === '/api/logout') {
+    const token = readCookie(req.headers.cookie, COOKIE_NAME);
+    if (auth && token) auth.revokeSession(token);
+    res.setHeader('Set-Cookie', sessionCookie('', true));
+    return sendJson(res, 200, { ok: true });
+  }
+  if (url.pathname === '/api/board') {
+    if (req.method !== 'GET') return sendJson(res, 405, { error: 'method' });
+    if (!authed(req)) return sendJson(res, 401, { error: 'unauthorized' });
+    return board(req, res, url);
+  }
+  if (url.pathname.startsWith('/api/')) {
+    if (!authed(req)) return sendJson(res, 401, { error: 'unauthorized' });
+    return sendJson(res, 404, { error: 'not_found' });
+  }
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    return sendJson(res, 405, { error: 'method' });
+  }
+  if (!PUBLIC_FILES.has(url.pathname)) {
+    res.writeHead(302, {
+      location: '/',
+      'cache-control': 'no-store',
+      'x-robots-tag': 'noindex, nofollow',
+    });
+    res.end();
+    return;
+  }
+  return sendFile(req, res, url.pathname);
+}
+
+async function login(req, res) {
+  if (!auth) return sendJson(res, 503, { error: 'not_configured' });
+  let body;
+  try {
+    body = await readJson(req);
+  } catch (error) {
+    const status = error.code === 'too_large' ? 413 : 400;
+    return sendJson(res, status, { error: 'bad_request' });
+  }
+  if (!body || typeof body.passcode !== 'string') {
+    return sendJson(res, 400, { error: 'bad_request' });
+  }
+  const result = auth.checkPasscode(body.passcode, clientKey(req));
+  if (result.misconfigured) return sendJson(res, 503, { error: 'not_configured' });
+  if (result.limited) {
+    res.setHeader('Retry-After', String(result.retryAfter || 60));
+    return sendJson(res, 429, { error: 'rate_limited' });
+  }
+  if (!result.ok) return sendJson(res, 401, { error: 'unauthorized' });
+  res.setHeader('Set-Cookie', sessionCookie(result.token, false));
+  return sendJson(res, 200, { ok: true });
+}
+
+async function board(req, res, url) {
+  const refresh = url.searchParams.get('refresh') === '1';
+  try {
+    const payload = await loadBoard(refresh);
+    return sendJson(res, 200, payload);
+  } catch (error) {
+    const code = error.code || 'sheets_failed';
+    console.error(`board load failed: ${code}`);
+    const status = code === 'not_configured' || code === 'sheet_id_invalid' || code === 'service_account_invalid'
+      ? 503
+      : 502;
+    return sendJson(res, status, { error: code === 'not_configured' ? 'not_configured' : 'unavailable' });
+  }
+}
+
+export async function loadBoard(refresh) {
+  const now = Date.now();
+  if (!refresh && cache && now - cache.at < CACHE_MS) {
+    return { ...cache.payload, fromCache: true };
+  }
+  try {
+    const grid = await loadGrid();
+    const parsed = parseGrid(grid);
+    const payload = {
+      lastUpdated: parsed.lastUpdated,
+      stale: isSnapshotStale(parsed.lastUpdated, now),
+      buckets: bucketCounts(parsed.ros),
+      filters: filterOptions(parsed.ros),
+      flagLabels: FLAG_LABELS,
+      warnings: parsed.warnings,
+      loadWarning: '',
+      ros: parsed.ros,
+      fetchedAt: new Date(now).toISOString(),
+    };
+    cache = { at: now, payload };
+    return { ...payload, fromCache: false };
+  } catch (error) {
+    console.error(`board load failed: ${error.code || 'error'}`);
+    if (cache) {
+      return {
+        ...cache.payload,
+        fromCache: true,
+        loadWarning: 'Could not refresh the sheet. Showing the last copy.',
+      };
+    }
+    throw error;
+  }
+}
+
+async function loadGrid() {
+  if (demo) return sampleGrid();
+  const sheetId = process.env.SHEET_ID || '';
+  const serviceAccountJson = process.env.GOOGLE_SERVICE_ACCOUNT_JSON || '';
+  if (!sheetId || !serviceAccountJson) {
+    throw coded('not_configured');
+  }
+  return fetchSheetGrid({
+    serviceAccountJson,
+    sheetId,
+    tab: process.env.SHEET_TAB || 'RO Board',
+  });
+}
+
+function authed(req) {
+  if (!auth) return false;
+  return auth.verifySession(readCookie(req.headers.cookie, COOKIE_NAME));
+}
+
+function clientKey(req) {
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    return forwarded.split(',')[0].trim().slice(0, 80);
+  }
+  return req.socket?.remoteAddress || 'unknown';
+}
+
+function sessionCookie(token, clear) {
+  return [
+    `${COOKIE_NAME}=${clear ? '' : token}`,
+    'HttpOnly',
+    'Secure',
+    'SameSite=Lax',
+    'Path=/',
+    `Max-Age=${clear ? 0 : COOKIE_MAX_AGE}`,
+  ].join('; ');
+}
+
+function sendJson(res, status, body) {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(payload),
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'no-referrer',
+    'x-frame-options': 'DENY',
+    'x-robots-tag': 'noindex, nofollow',
+  });
+  res.end(payload);
+}
+
+async function readJson(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 2048) throw coded('too_large');
+    chunks.push(chunk);
+  }
+  if (size === 0) return {};
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw coded('bad_json');
+  }
+}
+
+function sendFile(req, res, pathname) {
+  const filePath = safePublicPath(pathname);
+  if (!filePath) {
+    sendText(res, 404, 'Not found');
+    return;
+  }
+  fs.stat(filePath, (error, stat) => {
+    if (error || !stat.isFile()) {
+      sendText(res, 404, 'Not found');
+      return;
+    }
+    const type = TYPES[path.extname(filePath)] || 'application/octet-stream';
+    res.writeHead(req.method === 'HEAD' ? 200 : 200, {
+      'content-type': type,
+      'content-length': stat.size,
+      'cache-control': 'no-cache',
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'no-referrer',
+      'x-frame-options': 'DENY',
+      'content-security-policy': "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self'; manifest-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'",
+      'x-robots-tag': 'noindex, nofollow',
+    });
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+    fs.createReadStream(filePath).pipe(res);
+  });
+}
+
+function safePublicPath(pathname) {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    return null;
+  }
+  const relative = decoded === '/' ? 'index.html' : decoded.replace(/^\/+/, '');
+  if (!relative || relative.includes('\0')) return null;
+  const full = path.resolve(publicDir, relative);
+  if (full !== publicDir && !full.startsWith(publicDir + path.sep)) return null;
+  return full;
+}
+
+function sendText(res, status, text) {
+  res.writeHead(status, {
+    'content-type': 'text/plain; charset=utf-8',
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+  });
+  res.end(text);
+}
+
+function coded(code) {
+  const error = new Error(code);
+  error.code = code;
+  return error;
+}
+
+function loadLocalEnv(file) {
+  if (process.env.NODE_ENV === 'production') return;
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch {
+    return;
+  }
+  for (const match of text.matchAll(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/gm)) {
+    if (process.env[match[1]]) continue;
+    let value = match[2].trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"'))
+      || (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    process.env[match[1]] = value;
+  }
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const port = Number(process.env.PORT) || 3000;
+  const server = createServer();
+  server.listen(port, '0.0.0.0', () => {
+    console.log(`ro-board listening on ${port} (${demo ? 'demo' : 'live'})`);
+  });
+}

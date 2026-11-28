@@ -1,0 +1,6 @@
+node_modules/
+data.db*
+.env
+CREDENTIALS*
+*.log
+.DS_Store

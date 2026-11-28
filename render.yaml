@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: ro-board
+    runtime: node
+    plan: free
+    region: oregon
+    rootDir: ro-board
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: APP_PASSCODE
+        sync: false
+      - key: GOOGLE_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: SHEET_ID
+        sync: false
+      - key: SHEET_TAB
+        sync: false
+      - key: DEMO_MODE
+        sync: false
