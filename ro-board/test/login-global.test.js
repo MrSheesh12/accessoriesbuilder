@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+process.env.DEMO_MODE = '1';
+process.env.APP_PASSCODE = 'p@ss!word';
+process.env.SESSION_SECRET = 'test-secret-test-secret';
+process.env.LOGIN_FAIL_DELAY_MS = '0';
+process.env.SHEET_TAB = '';
+delete process.env.SHEET_ID;
+delete process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
+
+const { createServer } = await import('../server.js?case=login-global');
+
+function login(base, passcode, headers = {}) {
+  return fetch(`${base}/api/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify({ passcode }),
+  });
+}
+
+test('rotating X-Forwarded-For hops hit the global cap', async (t) => {
+  const server = createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const response = await login(base, 'nope!', {
+      'x-forwarded-for': `203.0.113.${attempt}, 10.1.${attempt}.1, 10.2.${attempt}.2`,
+      'cf-connecting-ip': `198.51.100.${attempt}`,
+      'true-client-ip': `192.0.2.${attempt}`,
+    });
+    assert.equal(response.status, 401, String(attempt));
+  }
+  const locked = await login(base, 'p@ss!word', {
+    'x-forwarded-for': '203.0.113.200, 10.9.9.9',
+    'cf-connecting-ip': '198.51.100.200',
+  });
+  assert.equal(locked.status, 429);
+  assert.deepEqual(await locked.json(), { error: 'rate_limited' });
+});

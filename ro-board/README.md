@@ -92,9 +92,9 @@ When you are ready for live orders, set `DEMO_MODE` to `0` and redeploy. An empt
 - `DEMO_SNAPSHOT_AT` (optional; overrides the fake snapshot time)
 - `SHOW_GROSS` (optional; `1` includes parts and labor gross in the board. Default is off, sold totals only.)
 
-The passcode is stored in a stateless signed cookie: HttpOnly, Secure, SameSite=Lax, 30 days. Logout clears that cookie in the browser. About five wrong guesses per minute are allowed for each IP. Customer names, VINs, and the service-account JSON are not written to the logs.
+The passcode is stored in a stateless signed cookie: HttpOnly, Secure, SameSite=Lax, 30 days. Logout clears that cookie in the browser. A failed login waits about 300ms. Each client gets about five wrong guesses per minute, keyed on `CF-Connecting-IP` when Cloudflare set it, otherwise the last `X-Forwarded-For` hop or the socket address. Twenty failures from any clients in 15 minutes lock every login, including a correct passcode, until that window passes. The passcode, customer names, VINs, and the service-account JSON are not written to the logs.
 
-`DEMO_MODE=1` serves fake data and can run with no passcode. If `SHEET_ID` is set, demo mode is ignored and the process will not start unless `APP_PASSCODE`, `SESSION_SECRET`, and `GOOGLE_SERVICE_ACCOUNT_JSON` are set too. `DEMO_SNAPSHOT_AT` overrides the fake snapshot time, and only while demo mode is actually on.
+`DEMO_MODE=1` serves fake data and can run with no passcode. Setting `APP_PASSCODE` turns the gate back on, including in demo mode. If `SHEET_ID` is set, demo mode is ignored and the process will not start unless `APP_PASSCODE`, `SESSION_SECRET`, and `GOOGLE_SERVICE_ACCOUNT_JSON` are set too. `DEMO_SNAPSHOT_AT` overrides the fake snapshot time, and only while demo mode is actually on.
 
 The phone caches the app shell so “Waking up the board…” appears during a cold start. Repair-order rows are not stored on the phone. The server keeps the last good sheet copy for 5 minutes and, if a refresh fails, shows that copy with its as-of time and a warning.
 

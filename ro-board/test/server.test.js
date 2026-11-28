@@ -4,6 +4,7 @@ import test from 'node:test';
 process.env.DEMO_MODE = '1';
 process.env.APP_PASSCODE = 'test-pass';
 process.env.SESSION_SECRET = 'test-secret-test-secret';
+process.env.LOGIN_FAIL_DELAY_MS = '0';
 process.env.SHEET_TAB = '';
 delete process.env.SHEET_ID;
 delete process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
@@ -58,6 +59,7 @@ test('health, passcode, and cached board stay private', async (t) => {
     assert.equal(encoded.includes(`"${key}"`), false, key);
   }
   assert.equal(board.showGross, false);
+  assert.equal(board.gate, true);
   assert.equal(board.ros.find((ro) => ro.ro === '900102').roTotal, null);
 
   const second = await fetch(`${base}/api/board`, { headers: { cookie } });

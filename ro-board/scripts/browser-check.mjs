@@ -18,6 +18,7 @@ const child = spawn(process.execPath, ['server.js'], {
     DEMO_MODE: '1',
     APP_PASSCODE: passcode,
     SESSION_SECRET: 'browser-check-secret',
+    LOGIN_FAIL_DELAY_MS: '0',
     NODE_ENV: 'test',
   },
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -56,8 +57,23 @@ try {
     }
 
     await page.waitForSelector('#passcode');
-    const autocomplete = await page.$eval('#passcode', (node) => node.getAttribute('autocomplete'));
-    if (autocomplete !== 'current-password') throw new Error(`autocomplete ${autocomplete}`);
+    const field = await page.$eval('#passcode', (node) => ({
+      type: node.getAttribute('type'),
+      autocomplete: node.getAttribute('autocomplete'),
+      autocapitalize: node.getAttribute('autocapitalize'),
+      autocorrect: node.getAttribute('autocorrect'),
+      spellcheck: node.getAttribute('spellcheck'),
+      inputmode: node.getAttribute('inputmode'),
+      pattern: node.getAttribute('pattern'),
+      fontSize: getComputedStyle(node).fontSize,
+    }));
+    if (field.type !== 'password') throw new Error(`type ${field.type}`);
+    if (field.autocomplete !== 'current-password') throw new Error(`autocomplete ${field.autocomplete}`);
+    if (field.autocapitalize !== 'off') throw new Error(`autocapitalize ${field.autocapitalize}`);
+    if (field.autocorrect !== 'off') throw new Error(`autocorrect ${field.autocorrect}`);
+    if (field.spellcheck !== 'false') throw new Error(`spellcheck ${field.spellcheck}`);
+    if (field.inputmode || field.pattern) throw new Error(`numeric constraint ${field.inputmode} ${field.pattern}`);
+    if (field.fontSize !== '16px') throw new Error(`font ${field.fontSize}`);
     await submitPasscode(page, 'wrong-pass');
     await page.waitForFunction(() => /did not match/i.test(document.querySelector('#login-error')?.textContent || ''));
     const loginError = await page.$eval('#login-error', (node) => node.textContent);

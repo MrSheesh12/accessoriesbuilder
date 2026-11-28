@@ -133,6 +133,7 @@ function renderLogin() {
         type: 'password',
         autocomplete: 'current-password',
         autocapitalize: 'off',
+        autocorrect: 'off',
         spellcheck: 'false',
         required: 'true',
       }),

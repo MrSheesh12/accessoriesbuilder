@@ -2,7 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { COOKIE_MAX_AGE, COOKIE_NAME, createAuth, readCookie } from './lib/auth.js';
+import { COOKIE_MAX_AGE, COOKIE_NAME, clientAddress, createAuth, readCookie } from './lib/auth.js';
 import { resolveConfig } from './lib/config.js';
 import { bucketCounts, filterOptions, FLAG_LABELS, parseGrid, presentRos } from './lib/parse.js';
 import { sampleGrid } from './lib/sample.js';
@@ -43,6 +43,7 @@ const auth = activeConfig.passcode && activeConfig.secret
   ? createAuth({
     secret: activeConfig.secret,
     passcode: activeConfig.passcode,
+    failDelayMs: failDelayMs(),
   })
   : null;
 
@@ -105,7 +106,7 @@ async function login(req, res) {
   if (!body || typeof body.passcode !== 'string') {
     return sendJson(res, 400, { error: 'bad_request' });
   }
-  const result = auth.checkPasscode(body.passcode, clientKey(req));
+  const result = await auth.checkPasscode(body.passcode, clientKey(req));
   if (result.misconfigured) return sendJson(res, 503, { error: 'not_configured' });
   if (result.limited) {
     res.setHeader('Retry-After', String(result.retryAfter || 60));
@@ -190,11 +191,14 @@ function authed(req) {
 }
 
 function clientKey(req) {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.trim()) {
-    return forwarded.split(',')[0].trim().slice(0, 80);
-  }
-  return req.socket?.remoteAddress || 'unknown';
+  return clientAddress(req.headers, req.socket?.remoteAddress || '');
+}
+
+function failDelayMs() {
+  const raw = String(process.env.LOGIN_FAIL_DELAY_MS ?? '').trim();
+  if (!raw) return 300;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 ? value : 300;
 }
 
 function sessionCookie(token, clear) {
