@@ -4,9 +4,8 @@ services:
     runtime: node
     plan: free
     region: oregon
-    rootDir: ro-board
-    buildCommand: npm install
-    startCommand: npm start
+    buildCommand: cd ro-board && npm install
+    startCommand: cd ro-board && npm start
     healthCheckPath: /healthz
     envVars:
       - key: NODE_VERSION

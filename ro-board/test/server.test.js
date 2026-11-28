@@ -47,7 +47,7 @@ test('health, passcode, and cached board stay private', async (t) => {
 
   const first = await fetch(`${base}/api/board`, { headers: { cookie } });
   assert.equal(first.status, 200);
-  assert.match(first.headers.get('cache-control'), /private, no-store/);
+  assert.equal(first.headers.get('cache-control'), 'private, no-store');
   const board = await first.json();
   assert.equal(board.fromCache, false);
   assert.equal(board.stale, true);
@@ -58,6 +58,14 @@ test('health, passcode, and cached board stay private', async (t) => {
   assert.equal((await second.json()).fromCache, true);
   const refreshed = await fetch(`${base}/api/board?refresh=1`, { headers: { cookie } });
   assert.equal((await refreshed.json()).fromCache, false);
+
+  process.env.RO_BOARD_BUILD = 'abc123test';
+  const worker = await fetch(`${base}/sw.js`);
+  const workerText = await worker.text();
+  assert.equal(workerText.includes('self.RO_BOARD_BUILD="abc123test"'), true);
+  assert.equal(workerText.includes('networkThenData'), false);
+  assert.equal(workerText.includes('ro-board-data'), false);
+  assert.equal(workerText.indexOf("startsWith('/api/')") < workerText.indexOf('respondWith'), true);
 
   const page = await fetch(base);
   assert.equal(page.status, 200);

@@ -61,7 +61,7 @@ The snapshot must be a tab named `RO Board` (or whatever you set as `SHEET_TAB`)
 
 ## Deploy on Render
 
-`render.yaml` at the repository root defines one free web service named `ro-board`. It has no disk and no paid add-ons. Render runs the app from the `ro-board` folder.
+`render.yaml` at the repository root defines one free web service named `ro-board`. It has no disk and no paid add-ons. Build and start run from the repository root with `cd ro-board && npm install` and `cd ro-board && npm start`.
 
 After this branch is merged to `main`, open:
 

@@ -235,7 +235,17 @@ async function readJson(req) {
   }
 }
 
+function shellVersion() {
+  const raw = process.env.RENDER_GIT_COMMIT || process.env.RO_BOARD_BUILD || 'dev';
+  const clean = String(raw).replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 64);
+  return clean || 'dev';
+}
+
 function sendFile(req, res, pathname) {
+  if (pathname === '/sw.js') {
+    sendServiceWorker(req, res);
+    return;
+  }
   const filePath = safePublicPath(pathname);
   if (!filePath) {
     sendText(res, 404, 'Not found');
@@ -262,6 +272,26 @@ function sendFile(req, res, pathname) {
       return;
     }
     fs.createReadStream(filePath).pipe(res);
+  });
+}
+
+function sendServiceWorker(req, res) {
+  const file = path.join(publicDir, 'sw.js');
+  fs.readFile(file, 'utf8', (error, source) => {
+    if (error) {
+      sendText(res, 404, 'Not found');
+      return;
+    }
+    const body = `self.RO_BOARD_BUILD=${JSON.stringify(shellVersion())};\n${source}`;
+    res.writeHead(200, {
+      'content-type': 'text/javascript; charset=utf-8',
+      'content-length': Buffer.byteLength(body),
+      'cache-control': 'no-cache',
+      'service-worker-allowed': '/',
+      'x-content-type-options': 'nosniff',
+      'x-robots-tag': 'noindex, nofollow',
+    });
+    res.end(req.method === 'HEAD' ? undefined : body);
   });
 }
 

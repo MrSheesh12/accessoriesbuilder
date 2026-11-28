@@ -1,4 +1,5 @@
-const SHELL = 'ro-board-shell-v2';
+const SHELL = `ro-board-shell-${self.RO_BOARD_BUILD || 'dev'}`;
+const NETWORK_TIMEOUT_MS = 3000;
 const FILES = [
   '/',
   '/styles.css',
@@ -27,24 +28,19 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (event.request.method !== 'GET') return;
   if (url.pathname === '/healthz' || url.pathname.startsWith('/api/')) return;
-  if (event.request.mode === 'navigate') {
-    event.respondWith(networkOrShell(event.request));
-    return;
-  }
-  if (FILES.includes(url.pathname)) {
-    event.respondWith(shellThenNetwork(event.request));
+  if (event.request.mode === 'navigate' || FILES.includes(url.pathname)) {
+    event.respondWith(networkFirst(event.request));
   }
 });
 
-async function networkOrShell(request) {
+async function networkFirst(request) {
+  const cache = await caches.open(SHELL);
   try {
-    const response = await fetch(request);
-    const cache = await caches.open(SHELL);
-    if (response.ok) cache.put('/', response.clone());
+    const response = await fetchWithTimeout(request);
+    if (response && response.ok) cache.put(request, response.clone());
     return response;
   } catch {
-    const cache = await caches.open(SHELL);
-    const cached = await cache.match('/');
+    const cached = await cache.match(request) || await cache.match('/');
     if (cached) return cached;
     return new Response('<!doctype html><title>RO Board</title><p>Waking up the board…</p>', {
       headers: { 'content-type': 'text/html; charset=utf-8' },
@@ -52,12 +48,8 @@ async function networkOrShell(request) {
   }
 }
 
-async function shellThenNetwork(request) {
-  const cache = await caches.open(SHELL);
-  const cached = await cache.match(request);
-  const network = fetch(request).then((response) => {
-    if (response.ok) cache.put(request, response.clone());
-    return response;
-  }).catch(() => cached);
-  return cached || network;
+function fetchWithTimeout(request) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), NETWORK_TIMEOUT_MS);
+  return fetch(request, { signal: controller.signal }).finally(() => clearTimeout(timer));
 }

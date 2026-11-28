@@ -75,6 +75,7 @@ test('demo without a passcode serves the board', async (t) => {
   });
   const { port } = server.address();
   const response = await fetch(`http://127.0.0.1:${port}/api/board`);
+  assert.notEqual(response.status, 503);
   assert.equal(response.status, 200);
   const board = await response.json();
   assert.equal(board.gate, false);

@@ -124,6 +124,8 @@ test('sample board models the two source repair orders and covers every bucket',
   for (const bucket of BUCKETS) {
     assert.equal(ros.filter((ro) => ro.bucket === bucket).length >= 1, true, bucket);
   }
+  assert.ok(ros.some((ro) => ro.bucket === 'Needs pricing'));
+  assert.ok(ros.some((ro) => ro.bucket === 'Scheduled'));
   const flags = new Set(ros.flatMap((ro) => ro.flags));
   for (const flag of ['no_tech', 'zero_line', 'wrong_labor_type', 'customer_not_updated', 'return_needed', 'unpaid_7d', 'no_prices', 'placeholder_customer']) {
     assert.equal(flags.has(flag), true, flag);
