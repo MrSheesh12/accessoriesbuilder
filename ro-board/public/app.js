@@ -1,18 +1,18 @@
 import {
   buildPanels,
+  callAction,
   createSearch,
-  digitsOnly,
   displayCustomer,
   displayDash,
   displayVehicle,
   emptyMessage,
-  filterBoard,
   partialPaymentNote,
   phoneMatchNote,
   roNumberTone,
 } from '/view.js';
 
 const searchState = createSearch();
+const ADVISOR_PREFERENCE_KEY = 'ro-board.my-advisor';
 
 const KNOWN_BUCKETS = new Set([
   'Needs pricing',
@@ -47,6 +47,7 @@ const state = {
   models: new Set(),
   payments: new Set(),
   flags: new Set(),
+  myAdvisor: readAdvisorPreference(),
   selected: null,
   expanded: '',
   collapsed: new Set(),
@@ -54,10 +55,10 @@ const state = {
   filtersOpen: false,
   loginError: '',
   loadError: '',
-  busy: false,
 };
 
 const app = document.querySelector('#app');
+let boardRequest = null;
 
 boot();
 
@@ -65,48 +66,65 @@ async function boot() {
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
+  document.addEventListener('visibilitychange', refreshOnResume);
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) refreshOnResume();
+  });
   await loadBoard(false);
 }
 
+function refreshOnResume() {
+  if (document.visibilityState === 'visible' && (state.board || state.loadError)) loadBoard(true);
+}
+
 async function loadBoard(refresh) {
-  state.busy = true;
+  if (boardRequest) return;
+  const controller = new AbortController();
+  boardRequest = controller;
   state.loadError = '';
-  if (state.board) render();
+  const refreshButton = document.querySelector('#refresh');
+  if (refreshButton) {
+    refreshButton.disabled = true;
+    refreshButton.textContent = '…';
+  }
+  const retry = document.querySelector('#retry');
+  if (retry) retry.disabled = true;
   try {
     const response = await fetch(refresh ? '/api/board?refresh=1' : '/api/board', {
       headers: { accept: 'application/json' },
+      signal: controller.signal,
     });
+    if (controller.signal.aborted) return;
     if (response.status === 401) {
       state.board = null;
       state.selected = null;
       state.expanded = '';
-      renderLogin();
+      closeFilters();
       return;
     }
     if (!response.ok) {
       state.loadError = state.board
         ? 'Could not refresh. Showing the last copy.'
         : 'The board could not be loaded.';
-      if (!state.board) renderOffline();
-      else render();
       return;
     }
-    state.board = await response.json();
+    const board = await response.json();
+    if (controller.signal.aborted) return;
+    state.board = board;
     if (state.expanded && !state.board.ros.some((ro) => ro.ro === state.expanded)) {
       state.expanded = '';
     }
-    render();
   } catch {
+    if (controller.signal.aborted) return;
     state.loadError = state.board
       ? 'Could not refresh. Showing the last copy.'
       : 'Could not reach the board.';
-    if (!state.board) renderOffline();
-    else render();
   } finally {
-    state.busy = false;
-    const refreshButton = document.querySelector('#refresh');
-    if (refreshButton) refreshButton.disabled = false;
-    if (refreshButton) refreshButton.textContent = 'Refresh';
+    if (boardRequest === controller) {
+      boardRequest = null;
+      if (!state.board && state.loadError) renderOffline();
+      else render();
+    }
   }
 }
 
@@ -186,12 +204,19 @@ function renderMessage(message) {
   app.replaceChildren(el('p', { class: 'boot' }, [message]));
 }
 
-function renderOffline() {
+function retryButton(action) {
+  const button = el('button', { id: 'retry', class: 'primary retry', type: 'button' }, ['Retry']);
+  button.disabled = Boolean(boardRequest);
+  button.addEventListener('click', action);
+  return button;
+}
+
+function renderOffline(message = state.loadError, retry = () => loadBoard(true)) {
   document.title = 'RO Board';
   app.replaceChildren(el('div', { class: 'loading-screen', id: 'offline' }, [
     el('p', { class: 'loading-mark' }, ['RO Board']),
-    el('p', {}, ['Waking up the board…']),
-    el('p', {}, [state.loadError || 'You appear to be offline.']),
+    el('p', { role: 'alert' }, [message]),
+    retryButton(retry),
   ]));
 }
 
@@ -199,8 +224,8 @@ function renderBoard() {
   document.title = 'RO Board';
   const board = state.board;
   app.replaceChildren();
-  const refresh = el('button', { id: 'refresh', class: 'bar-btn', type: 'button' }, [state.busy ? '…' : 'Refresh']);
-  refresh.disabled = state.busy;
+  const refresh = el('button', { id: 'refresh', class: 'bar-btn', type: 'button' }, [boardRequest ? '…' : 'Refresh']);
+  refresh.disabled = Boolean(boardRequest);
   refresh.addEventListener('click', () => loadBoard(true));
   const bar = el('header', { class: 'dealer-bar' }, [
     el('h1', { class: 'brand' }, ['RO Board']),
@@ -229,7 +254,7 @@ function renderBoard() {
   }, ['Search']);
   boardTab.addEventListener('click', () => { state.tab = 'board'; render(); });
   searchTab.addEventListener('click', () => { state.tab = 'search'; render(); });
-  const tabs = el('nav', { class: 'tabs' }, [boardTab, searchTab, filters, signOut].filter(Boolean));
+  const tabs = el('nav', { class: 'tabs' }, [boardTab, searchTab, filters, renderAdvisorButton(), signOut]);
   const searchForm = el('form', { id: 'search-form', class: 'search-form', role: 'search' });
   const search = el('input', {
     id: 'search',
@@ -259,9 +284,15 @@ function renderBoard() {
       'This update is older than the latest 7:30 AM PT run.',
     ]));
   }
-  if (board.loadWarning) banners.append(el('p', { id: 'load-error', class: 'load-error', role: 'alert' }, [board.loadWarning]));
+  const loadError = state.loadError || board.loadWarning;
+  if (loadError) {
+    banners.append(el('div', { class: 'load-error load-error-with-retry' }, [
+      el('p', { id: 'load-error', role: 'alert' }, [loadError]),
+      retryButton(() => loadBoard(true)),
+    ]));
+  }
   if (board.warnings?.length) banners.append(el('p', { id: 'data-warning', class: 'load-error', role: 'alert' }, [board.warnings.join(' ')]));
-  if (state.loadError) banners.append(el('p', { id: 'load-error', class: 'load-error', role: 'alert' }, [state.loadError]));
+  banners.append(el('p', { id: 'filter-status', class: 'filter-status', role: 'status' }));
   app.append(bar, tabs, searchForm, renderFlagChips(), banners, el('main', { id: 'list', class: 'list' }), renderTotals([]));
   updateList();
   if (state.tab === 'search') search.focus();
@@ -270,31 +301,44 @@ function renderBoard() {
 
 function updateList() {
   const list = document.querySelector('#list');
+  const searching = Boolean(state.query.trim());
+  const narrowed = Boolean(filterCount() || activeAdvisor());
   const ros = visibleRos();
-  const filtering = Boolean(state.query.trim()) || state.flags.size > 0
-    || state.techs.size + state.sales.size + state.models.size + state.payments.size > 0;
-  const panels = buildPanels(ros, state.board.buckets).filter((panel) => !filtering || panel.count > 0);
+  const filterStatus = document.querySelector('#filter-status');
+  if (narrowed) {
+    const matches = searchState.results(state.board.ros).length;
+    filterStatus.textContent = ros.length < matches
+      ? `Filters show ${ros.length} of ${matches} ${searching ? 'matching ' : ''}ROs.`
+      : 'Filters active.';
+  } else {
+    filterStatus.textContent = '';
+  }
   list.replaceChildren();
   if (ros.length === 0) {
     list.append(el('p', { id: 'empty-state', class: 'empty' }, [
       emptyMessage({
         query: state.query,
         flags: [...state.flags],
-        narrowed: state.techs.size + state.sales.size + state.models.size + state.payments.size > 0,
+        narrowed,
         total: state.board.ros.length,
       }),
     ]));
   }
-  panels.forEach((panel, index) => list.append(renderPanel(panel, index)));
+  buildPanels(ros, state.board.buckets).forEach((panel, index) => {
+    if ((!searching && !narrowed) || panel.count) list.append(renderPanel(panel, index, searching));
+  });
   const totals = document.querySelector('.totals');
   totals.replaceWith(renderTotals(ros));
   const filters = document.querySelector('#open-filters');
   if (filters) filters.textContent = filterLabel();
+  const advisor = document.querySelector('#my-advisor');
+  if (advisor) advisor.setAttribute('aria-pressed', String(Boolean(activeAdvisor())));
 }
 
-function renderPanel(panel, index) {
-  const open = !state.collapsed.has(panel.id);
-  const tone = index <= 3 ? 'tone-early' : (index <= 5 ? 'tone-active' : 'tone-closed');
+function renderPanel(panel, index, searching) {
+  const open = searching || !state.collapsed.has(panel.id);
+  const tone = panel.roman && index <= 3 ? 'tone-early' : (panel.roman && index <= 5 ? 'tone-active' : 'tone-closed');
+  const title = panel.roman ? `${panel.roman} · ${panel.label}` : panel.label;
   const head = el('button', {
     type: 'button',
     class: `panel-head ${tone}`,
@@ -302,11 +346,13 @@ function renderPanel(panel, index) {
     'data-count': String(panel.count),
     'data-flagged': String(panel.flagged),
     'aria-expanded': open ? 'true' : 'false',
+    'aria-disabled': searching ? 'true' : null,
   }, [
-    el('span', { class: 'panel-title' }, [`${panel.roman} · ${panel.label} (${panel.count})`]),
+    el('span', { class: 'panel-title' }, [`${title} (${panel.count})`]),
     panel.flagged > 0 ? el('span', { class: 'flag-badge' }, [`+${panel.flagged}`]) : null,
   ]);
   head.addEventListener('click', () => {
+    if (searching) return;
     if (state.collapsed.has(panel.id)) state.collapsed.delete(panel.id);
     else state.collapsed.add(panel.id);
     updateList();
@@ -416,17 +462,21 @@ function totalCell(value, label, unknown) {
 }
 
 function renderExpansion(ro) {
-  const copy = el('button', { id: 'copy-ro', class: 'ghost', type: 'button' }, ['Copy RO number']);
+  const copy = el('button', { id: 'copy-ro', class: 'ghost', type: 'button' }, ['Copy RO']);
   copy.addEventListener('click', (event) => {
     event.stopPropagation();
     copyRo(ro.ro, copy);
   });
   const note = partialPaymentNote(ro, state.board.lastUpdated);
-  const phone = renderPhone(ro);
   const main = el('div', { id: 'detail', class: 'detail' });
   const parts = [
-    el('div', { class: 'detail-actions' }, [copy]),
-    phone,
+    el('div', { class: 'detail-actions' }, [renderPhone(ro), copy]),
+    el('div', { class: 'detail-summary' }, [
+      stat('Payment status', text(ro.paymentStatus)),
+      stat('Open date', formatDate(ro.openDate)),
+      stat('Promised date', formatDate(ro.promisedDate)),
+      stat('Install date', formatDate(ro.installDate)),
+    ]),
     note ? el('p', { class: note.old ? 'pay-note old' : 'pay-note', 'data-pay-checked': note.text }, [note.text]) : null,
     section('Lines', renderLines(ro)),
     section('Totals', renderMoneyTotals(ro)),
@@ -443,6 +493,7 @@ function renderExpansion(ro) {
 function renderLines(ro) {
   const list = el('div', { class: 'line-list' });
   for (const line of ro.lines) {
+    const partNumbers = line.partNumbers?.join(', ');
     list.append(el('div', { class: 'line-card' }, [
       el('strong', {}, [line.title || '—']),
       el('div', {}, [line.laborType || '—']),
@@ -451,32 +502,30 @@ function renderLines(ro) {
           ? `Labor ${formatMoney(line.laborAmount)} · Parts ${formatMoney(line.partsAmount)} · Total ${formatMoney(line.lineTotal)}`
           : formatMoney(line.lineTotal),
       ]),
+      partNumbers ? el('div', {}, [partNumbers]) : null,
+      el('div', { class: 'line-parts' }, [
+        el('span', {}, ['Parts status ', el('strong', {}, [text(line.partsStatus)])]),
+        el('span', {}, ['ETA ', el('strong', {}, [formatDate(line.partsEta)])]),
+      ]),
     ]));
   }
   return list;
 }
 
 function renderMoneyTotals(ro) {
-  if (!state.board.showGross) {
-    return el('div', { class: 'totals-grid' }, [
-      stat('RO total', formatMoney(ro.roTotal)),
-    ]);
-  }
-  return el('div', { class: 'totals-grid' }, [
+  const totals = [stat('RO total', formatMoney(ro.cardTotal))];
+  if (state.board.showGross) totals.push(
     stat('Parts', formatMoney(ro.partsTotal)),
     stat('Labor', formatMoney(ro.laborTotal)),
-    stat('RO total', formatMoney(ro.roTotal)),
     stat('Est. gross', formatMoney(ro.estGross), 'Labor total'),
-  ]);
+  );
+  return el('div', { class: 'totals-grid' }, totals);
 }
 
 function renderParts(ro) {
   return el('div', { class: 'parts-grid' }, [
-    stat('Parts status', text(ro.partsStatus)),
     stat('Vendor', text(ro.vendor)),
-    stat('ETA', formatMaybeDate(ro.partsEta)),
     stat('Arrived', formatMaybeDate(ro.partsArrivedDate)),
-    stat('Install date', formatDate(ro.installDate)),
   ]);
 }
 
@@ -525,6 +574,61 @@ function renderFields(ro) {
   return list;
 }
 
+function readAdvisorPreference() {
+  try {
+    const preference = JSON.parse(localStorage.getItem(ADVISOR_PREFERENCE_KEY));
+    if (typeof preference?.name === 'string') {
+      return { name: preference.name, enabled: preference.enabled === true };
+    }
+  } catch {
+    // The board also works when browser storage is unavailable.
+  }
+  return { name: '', enabled: false };
+}
+
+function setAdvisorPreference(name, enabled) {
+  state.myAdvisor = { name, enabled };
+  try {
+    localStorage.setItem(ADVISOR_PREFERENCE_KEY, JSON.stringify(state.myAdvisor));
+  } catch {
+    // Keep the preference for this page when storage is unavailable.
+  }
+  updateList();
+}
+
+function activeAdvisor() {
+  const { name, enabled } = state.myAdvisor;
+  return enabled && state.board.filters.advisors?.includes(name) ? name : '';
+}
+
+function renderAdvisorButton() {
+  const advisors = state.board.filters.advisors;
+  if (!advisors?.length) return null;
+  const button = el('button', { id: 'my-advisor', class: 'tab', type: 'button' }, ['My advisor']);
+  button.addEventListener('click', () => {
+    if (advisors.includes(state.myAdvisor.name)) {
+      setAdvisorPreference(state.myAdvisor.name, !state.myAdvisor.enabled);
+    } else {
+      openFilters();
+      document.querySelector('#advisor-select').focus();
+    }
+  });
+  return button;
+}
+
+function renderAdvisorChoice(advisors) {
+  const select = el('select', { id: 'advisor-select', class: 'advisor-select' }, [
+    el('option', { value: '' }, ['Choose advisor']),
+    advisors.map((name) => el('option', { value: name }, [name])),
+  ]);
+  select.value = advisors.includes(state.myAdvisor.name) ? state.myAdvisor.name : '';
+  select.addEventListener('change', () => setAdvisorPreference(select.value, Boolean(select.value)));
+  return el('div', { class: 'advisor-choice' }, [
+    el('label', { for: 'advisor-select' }, ['My advisor']),
+    select,
+  ]);
+}
+
 function openFilters() {
   state.filtersOpen = true;
   let backdrop = document.querySelector('#filters-backdrop');
@@ -545,12 +649,15 @@ function openFilters() {
     state.models.clear();
     state.payments.clear();
     state.flags.clear();
-    updateList();
+    setAdvisorPreference(state.myAdvisor.name, false);
+    renderFlagChipState();
     openFilters();
   });
   const lock = el('button', { id: 'lock', class: 'ghost', type: 'button' }, ['Lock']);
   lock.addEventListener('click', logout);
   const body = el('div', { id: 'sheet-body' });
+  const advisors = state.board.filters.advisors;
+  if (advisors?.length) body.append(renderAdvisorChoice(advisors));
   addChoices(body, 'Tech', state.board.filters.techs, state.techs, 'tech');
   addChoices(body, 'Salesperson', state.board.filters.salespeople, state.sales, 'salesperson');
   addChoices(body, 'Vehicle model', state.board.filters.models, state.models, 'model');
@@ -599,19 +706,30 @@ function closeFilters() {
 }
 
 async function logout() {
+  boardRequest?.abort();
+  boardRequest = null;
   closeFilters();
-  await fetch('/api/logout', { method: 'POST' }).catch(() => {});
   state.board = null;
   state.selected = null;
   state.expanded = '';
   state.query = searchState.clear();
   state.bucket = '';
+  state.tab = 'board';
+  state.collapsed.clear();
   state.techs.clear();
   state.sales.clear();
   state.models.clear();
   state.payments.clear();
   state.flags.clear();
-  renderLogin();
+  state.loadError = '';
+  renderMessage('Signing out…');
+  try {
+    const response = await fetch('/api/logout', { method: 'POST' });
+    if (!response.ok) throw new Error('Sign-out failed');
+    renderLogin();
+  } catch {
+    renderOffline('Could not finish signing out.', logout);
+  }
 }
 
 function openRo(ro) {
@@ -642,12 +760,13 @@ async function copyRo(ro, button) {
   }
   button.textContent = copied ? 'Copied' : 'Copy failed';
   setTimeout(() => {
-    if (button.isConnected) button.textContent = 'Copy RO number';
+    if (button.isConnected) button.textContent = 'Copy RO';
   }, 1600);
 }
 
 function visibleRos() {
   return searchState.results(state.board.ros, {
+    advisor: activeAdvisor(),
     bucket: state.bucket,
     flags: [...state.flags],
     techs: [...state.techs],
@@ -661,8 +780,12 @@ function findRo(number) {
   return state.board.ros.find((ro) => ro.ro === number) || null;
 }
 
+function filterCount() {
+  return state.techs.size + state.sales.size + state.models.size + state.payments.size + state.flags.size;
+}
+
 function filterLabel() {
-  const count = state.techs.size + state.sales.size + state.models.size + state.payments.size + state.flags.size;
+  const count = filterCount();
   return count ? `Filters ${count}` : 'Filters';
 }
 
@@ -739,12 +862,8 @@ function formatDaysShort(value) {
 }
 
 function renderPhone(ro) {
-  const digits = digitsOnly(ro.customerPhone);
-  if (digits.length !== 10) return null;
-  const pretty = `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
-  return el('p', { class: 'phone' }, [
-    el('a', { href: `tel:+1${digits}` }, [pretty]),
-  ]);
+  const call = callAction(ro.customerPhone);
+  return call ? el('a', { class: 'ghost detail-call', href: call.href }, [call.label]) : null;
 }
 
 function formatBool(value) {

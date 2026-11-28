@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { isIP } from 'node:net';
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -21,11 +22,19 @@ export function createAuth({
   }
   const fails = new Map();
   const expectedPasscode = normalizePasscode(passcode);
+  const passcodeDigest = crypto.createHash('sha256').update(String(passcode ?? '')).digest();
+
+  function sessionSignature(body) {
+    return crypto.createHmac('sha256', secret)
+      .update('ro_session\0')
+      .update(passcodeDigest)
+      .update(body)
+      .digest('base64url');
+  }
 
   function signSession(exp = now() + THIRTY_DAYS_MS) {
     const body = Buffer.from(JSON.stringify({ v: 1, exp })).toString('base64url');
-    const sig = crypto.createHmac('sha256', secret).update(body).digest('base64url');
-    return `${body}.${sig}`;
+    return `${body}.${sessionSignature(body)}`;
   }
 
   function verifySession(token) {
@@ -33,9 +42,8 @@ export function createAuth({
     const parts = token.split('.');
     if (parts.length !== 2) return false;
     const [body, sig] = parts;
-    const expected = crypto.createHmac('sha256', secret).update(body).digest('base64url');
     const left = Buffer.from(sig);
-    const right = Buffer.from(expected);
+    const right = Buffer.from(sessionSignature(body));
     if (left.length !== right.length || !crypto.timingSafeEqual(left, right)) return false;
     try {
       const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
@@ -105,31 +113,31 @@ function safeEqual(left, right) {
   return crypto.timingSafeEqual(a, b);
 }
 
-const ADDRESS_HEADERS = ['cf-connecting-ip', 'true-client-ip', 'x-real-ip', 'x-forwarded-for'];
+const DIRECT_ADDRESS_HEADERS = ['cf-connecting-ip', 'true-client-ip', 'x-real-ip'];
+const CLIENT_SOURCES = new Set([...DIRECT_ADDRESS_HEADERS, 'x-forwarded-for', 'socket', 'login-cookie']);
 
-// Cloudflare's published edges, plus 104.16.0.0/12. That allocation contains
-// 104.28.0.0/16, which is WARP and iCloud Private Relay egress and is not in
-// the published proxy list. Those addresses change per connection.
+// Cloudflare's published edges plus the broader /12 that covers rotating
+// WARP and iCloud Private Relay egress.
 const CLOUDFLARE_V4 = [
-  ['173.245.48.0', 20],
-  ['103.21.244.0', 22],
-  ['103.22.200.0', 22],
-  ['103.31.4.0', 22],
-  ['141.101.64.0', 18],
-  ['108.162.192.0', 18],
-  ['190.93.240.0', 20],
-  ['188.114.96.0', 20],
-  ['197.234.240.0', 22],
-  ['198.41.128.0', 17],
-  ['162.158.0.0', 15],
-  ['104.16.0.0', 12],
-  ['172.64.0.0', 13],
-  ['131.0.72.0', 22],
+  [[173, 245, 48, 0], 20],
+  [[103, 21, 244, 0], 22],
+  [[103, 22, 200, 0], 22],
+  [[103, 31, 4, 0], 22],
+  [[141, 101, 64, 0], 18],
+  [[108, 162, 192, 0], 18],
+  [[190, 93, 240, 0], 20],
+  [[188, 114, 96, 0], 20],
+  [[197, 234, 240, 0], 22],
+  [[198, 41, 128, 0], 17],
+  [[162, 158, 0, 0], 15],
+  [[104, 16, 0, 0], 12],
+  [[172, 64, 0, 0], 13],
+  [[131, 0, 72, 0], 22],
 ];
 
 /**
  * Prefer a public client address that is not a Cloudflare edge. On Render,
- * CF-Connecting-IP is often a rotating 104.28 edge, and every X-Forwarded-For
+ * CF-Connecting-IP is often a rotating edge, and every X-Forwarded-For
  * hop beside the visitor can change with the proxy instance. When no stable
  * address is present, a signed login cookie is the bucket.
  */
@@ -148,12 +156,8 @@ export function clientIdentity(headers = {}, socketAddress = '', options = {}) {
 }
 
 function pickClientIp(headers, socketAddress) {
-  const direct = [
-    ['cf-connecting-ip', firstAddress(headerText(headers, 'cf-connecting-ip'))],
-    ['true-client-ip', firstAddress(headerText(headers, 'true-client-ip'))],
-    ['x-real-ip', firstAddress(headerText(headers, 'x-real-ip'))],
-  ];
-  for (const [source, address] of direct) {
+  for (const source of DIRECT_ADDRESS_HEADERS) {
+    const address = firstAddress(headerText(headers, source));
     if (isStableClient(address)) return { source, address: clip(address) };
   }
   const forwarded = addresses(headerText(headers, 'x-forwarded-for'));
@@ -166,14 +170,15 @@ function pickClientIp(headers, socketAddress) {
   return null;
 }
 
-export function loginFailureLine(headers = {}, identity = {}) {
-  const names = Object.keys(headers).map((name) => String(name).toLowerCase()).sort().join(',');
-  const seen = ADDRESS_HEADERS.map((name) => {
-    const values = addresses(headerText(headers, name));
-    if (values.length === 0) return `${name}=-`;
-    return `${name}=${values.map((value) => maskAddress(value)).join('+')}`;
-  }).join(' ');
-  return `ro-board login failed source=${identity.source} key=${maskAddress(identity.address)} names=${names} ${seen}`;
+export function loginFailureLine(identity, result, secret) {
+  const source = CLIENT_SOURCES.has(identity.source) ? identity.source : 'unknown';
+  const key = crypto.createHmac('sha256', secret)
+    .update('ro_login_log\0')
+    .update(identity.address)
+    .digest('hex')
+    .slice(0, 16);
+  const status = result.limited ? 429 : 401;
+  return `ro-board login failed source=${source} key=${key} status=${status}`;
 }
 
 function mintLoginId(secret) {
@@ -202,13 +207,13 @@ function loginMac(secret, id) {
 function isStableClient(value) {
   const address = String(value || '').trim();
   if (!address || isPrivate(address) || isCloudflare(address)) return false;
-  return ipv4Parts(address) !== null || address.includes(':');
+  return isIP(address) !== 0;
 }
 
 function isCloudflare(address) {
   const parts = ipv4Parts(address);
   if (!parts) return false;
-  return CLOUDFLARE_V4.some(([base, bits]) => inCidr(parts, ipv4Parts(base), bits));
+  return CLOUDFLARE_V4.some(([base, bits]) => inCidr(parts, base, bits));
 }
 
 function isPrivate(address) {
@@ -244,20 +249,6 @@ function ipv4Parts(value) {
 
 export function clientAddress(headers = {}, socketAddress = '') {
   return clientIdentity(headers, socketAddress).address;
-}
-
-/** First two octets (or IPv6 groups) plus a short hash. Never the full address. */
-export function maskAddress(address) {
-  const value = String(address || '');
-  const hash = crypto.createHash('sha256').update(value).digest('hex').slice(0, 8);
-  const v4 = value.match(/^(\d{1,3})\.(\d{1,3})\./);
-  if (v4) return `${v4[1]}.${v4[2]}…${hash}`;
-  if (value.includes(':')) {
-    const groups = value.split(':').filter((part) => part.length > 0);
-    const prefix = groups.slice(0, 2).join(':') || 'v6';
-    return `${prefix}…${hash}`;
-  }
-  return `ip…${hash}`;
 }
 
 function headerText(headers, name) {

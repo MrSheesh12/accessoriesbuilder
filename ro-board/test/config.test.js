@@ -8,8 +8,9 @@ import { sampleGrid } from '../lib/sample.js';
 
 test('a real sheet refuses to start without the passcode, secret, and Google key', () => {
   const result = resolveConfig({
-    DEMO_MODE: '1',
+    DEMO_MODE: '0',
     SHEET_ID: '1oexampleSheetIdValue0001',
+    DEMO_SNAPSHOT_AT: '2026-11-25T07:50:00-08:00',
     APP_PASSCODE: '',
     SESSION_SECRET: '',
     GOOGLE_SERVICE_ACCOUNT_JSON: '',
@@ -17,14 +18,20 @@ test('a real sheet refuses to start without the passcode, secret, and Google key
   assert.equal(result.ok, false);
   assert.equal(result.demo, false);
   assert.equal(result.open, false);
+  assert.equal(result.snapshotAt, '');
   assert.deepEqual(result.missing, ['SESSION_SECRET', 'APP_PASSCODE', 'GOOGLE_SERVICE_ACCOUNT_JSON']);
 });
 
-test('demo mode without a passcode skips the gate and ignores a snapshot override only in demo', () => {
-  const open = resolveConfig({ DEMO_MODE: '1', DEMO_SNAPSHOT_AT: '2026-11-25T07:50:00-08:00' });
+test('explicit demo mode overrides a configured sheet and applies the sample timestamp', () => {
+  const open = resolveConfig({
+    DEMO_MODE: '1',
+    SHEET_ID: 'exampleSheetId',
+    DEMO_SNAPSHOT_AT: '2026-11-25T07:50:00-08:00',
+  });
   assert.equal(open.ok, true);
   assert.equal(open.demo, true);
   assert.equal(open.open, true);
+  assert.equal(open.sheetId, '');
   assert.equal(open.snapshotAt, '2026-11-25T07:50:00-08:00');
   assert.equal(parseGrid(sampleGrid(open.snapshotAt)).lastUpdated, '2026-11-25T07:50:00-08:00');
 
@@ -50,7 +57,7 @@ test('sheets scope is read-only and secrets are not logged', () => {
   assert.equal(server.includes('private, no-store'), true);
 });
 
-test('demo without a passcode serves the board', async (t) => {
+test('demo without a passcode serves sample orders even when a sheet ID is set', async (t) => {
   const previous = {
     DEMO_MODE: process.env.DEMO_MODE,
     APP_PASSCODE: process.env.APP_PASSCODE,
@@ -61,11 +68,11 @@ test('demo without a passcode serves the board', async (t) => {
   process.env.DEMO_MODE = '1';
   delete process.env.APP_PASSCODE;
   delete process.env.SESSION_SECRET;
-  delete process.env.SHEET_ID;
+  process.env.SHEET_ID = 'exampleSheetId';
   delete process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
   const { createServer } = await import(`../server.js?gate=open`);
   const server = createServer();
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await new Promise((resolve) => server.listen(0, 'localhost', resolve));
   t.after(() => {
     for (const [key, value] of Object.entries(previous)) {
       if (value == null) delete process.env[key];
@@ -74,10 +81,10 @@ test('demo without a passcode serves the board', async (t) => {
     return new Promise((resolve) => server.close(resolve));
   });
   const { port } = server.address();
-  const response = await fetch(`http://127.0.0.1:${port}/api/board`);
+  const response = await fetch(`http://localhost:${port}/api/board`);
   assert.notEqual(response.status, 503);
   assert.equal(response.status, 200);
   const board = await response.json();
   assert.equal(board.gate, false);
-  assert.equal(board.ros.length > 0, true);
+  assert.ok(board.ros.some(({ ro }) => ro === '900101'));
 });

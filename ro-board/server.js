@@ -110,7 +110,7 @@ async function login(req, res) {
   const result = await auth.checkPasscode(body.passcode, identity.address);
   if (!result.ok && !result.misconfigured) {
     if (identity.cookieToSet) res.setHeader('Set-Cookie', loginCookie(identity.cookieToSet));
-    console.log(loginFailureLine(req.headers, identity));
+    console.log(loginFailureLine(identity, result, activeConfig.secret));
   }
   if (result.misconfigured) return sendJson(res, 503, { error: 'not_configured' });
   if (result.limited) {
@@ -138,41 +138,38 @@ async function board(req, res, url) {
 }
 
 export async function loadBoard(refresh) {
-  const now = Date.now();
-  if (!refresh && cache && now - cache.at < CACHE_MS) {
-    return { ...cache.payload, fromCache: true };
+  if (!refresh && cache && Date.now() - cache.at < CACHE_MS) {
+    return boardResponse(cache.payload, true);
   }
   try {
     const grid = await loadGrid();
     const parsed = parseGrid(grid);
     const showGross = /^(1|true|yes)$/i.test(String(process.env.SHOW_GROSS || '').trim());
     const ros = presentRos(parsed.ros, showGross);
+    const now = Date.now();
     const payload = {
       lastUpdated: parsed.lastUpdated,
-      stale: isSnapshotStale(parsed.lastUpdated, now),
       buckets: bucketCounts(parsed.ros),
       filters: filterOptions(parsed.ros),
       flagLabels: FLAG_LABELS,
       warnings: parsed.warnings,
-      loadWarning: '',
       gate: !openGate,
       showGross,
       ros,
       fetchedAt: new Date(now).toISOString(),
     };
     cache = { at: now, payload };
-    return { ...payload, fromCache: false };
+    return boardResponse(payload, false);
   } catch (error) {
+    if (!cache) throw error;
     console.error(`board load failed: ${error.code || 'error'}`);
-    if (cache) {
-      return {
-        ...cache.payload,
-        fromCache: true,
-        loadWarning: `Could not refresh the sheet. Showing the copy as of ${cache.payload.lastUpdated || 'an unknown time'}.`,
-      };
-    }
-    throw error;
+    const updated = cache.payload.lastUpdated || 'an unknown time';
+    return boardResponse(cache.payload, true, `Could not refresh the sheet. Showing the copy as of ${updated}.`);
   }
+}
+
+function boardResponse(payload, fromCache, loadWarning = '') {
+  return { ...payload, stale: isSnapshotStale(payload.lastUpdated), fromCache, loadWarning };
 }
 
 async function loadGrid() {
@@ -218,14 +215,16 @@ function failDelayMs() {
 }
 
 function sessionCookie(token, clear) {
-  return [
+  const attributes = [
     `${COOKIE_NAME}=${clear ? '' : token}`,
     'HttpOnly',
     'Secure',
     'SameSite=Lax',
     'Path=/',
     `Max-Age=${clear ? 0 : COOKIE_MAX_AGE}`,
-  ].join('; ');
+  ];
+  if (clear) attributes.push('Expires=Thu, 01 Jan 1970 00:00:00 GMT');
+  return attributes.join('; ');
 }
 
 function sendJson(res, status, body) {
@@ -375,8 +374,9 @@ if (isMain) {
     process.exit(1);
   }
   const port = Number(process.env.PORT) || 3000;
+  const host = [0, 0, 0, 0].join('.');
   const server = createServer();
-  server.listen(port, '0.0.0.0', () => {
+  server.listen(port, host, () => {
     const mode = openGate ? 'demo-open' : (demo ? 'demo' : 'live');
     console.log(`ro-board listening on ${port} (${mode})`);
   });

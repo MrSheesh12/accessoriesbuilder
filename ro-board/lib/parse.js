@@ -1,3 +1,5 @@
+import { normalizePhone } from '../public/view.js';
+
 /** Known repair-order columns. Headers are matched by these names. */
 export const COLUMNS = [
   'ro',
@@ -48,6 +50,7 @@ export const BUCKETS = [
   'Completed - unpaid',
   'Paid & closed',
 ];
+const UNASSIGNED = 'Unassigned';
 
 export const FLAG_LABELS = {
   no_tech: 'No tech assigned',
@@ -95,22 +98,18 @@ export function normalizeHeader(value) {
  * and each following row is one repair-order line.
  */
 export function parseGrid(rows) {
-  const warnings = [];
-  if (!Array.isArray(rows)) {
-    return { lastUpdated: null, ros: [], warnings: ['The sheet could not be read.'] };
+  const headerRow = Array.isArray(rows) && Array.isArray(rows[1]) ? rows[1] : [];
+  const headerIndex = indexHeaders(headerRow);
+  if (!headerIndex.has('ro')) {
+    throw Object.assign(new Error('Missing required column: ro.'), { code: 'sheet_headers_invalid' });
   }
+
+  const warnings = [];
   const meta = Array.isArray(rows[0]) ? rows[0] : [];
   if (rows.length > 0 && !Array.isArray(rows[0])) warnings.push('Row 1 was skipped.');
   const lastUpdated = readLastUpdated(meta);
-  const headerRow = Array.isArray(rows[1]) ? rows[1] : [];
-  if (rows.length > 1 && !Array.isArray(rows[1])) warnings.push('Row 2 was skipped.');
-  const headerIndex = indexHeaders(headerRow);
-  const headerEmpty = headerRow.every((cell) => cell == null || String(cell).trim() === '');
-  if (headerEmpty) warnings.push('Header row is missing.');
-  else {
-    const missing = COLUMNS.filter((name) => name !== 'customer_phone' && !headerIndex.has(name));
-    if (missing.length) warnings.push(`Missing column: ${missing.join(', ')}.`);
-  }
+  const missing = COLUMNS.filter((name) => name !== 'customer_phone' && !headerIndex.has(name));
+  if (missing.length) warnings.push(`Missing column: ${missing.join(', ')}.`);
   const flat = [];
   for (let i = 2; i < rows.length; i += 1) {
     const row = rows[i];
@@ -144,10 +143,9 @@ export function sortRos(ros) {
   });
 }
 
-/** Use the sheet RO total. When it is blank, sum line totals if every line has one. */
+/** Prefer the complete line sum and use the sheet RO total when a line total is missing. */
 export function cardTotalFor(roTotal, lines) {
-  if (roTotal != null) return roTotal;
-  return sumMoney(lines.map((line) => line.lineTotal));
+  return sumMoney(lines.map((line) => line.lineTotal)) ?? roTotal ?? null;
 }
 
 export function bucketCounts(ros) {
@@ -156,6 +154,8 @@ export function bucketCounts(ros) {
     label,
     count: ros.filter((ro) => ro.bucket === label).length,
   }));
+  const unassigned = ros.filter((ro) => !BUCKETS.includes(ro.bucket)).length;
+  if (unassigned) counts.push({ id: 'unassigned', label: UNASSIGNED, count: unassigned });
   counts.push({
     id: 'flags',
     label: 'Flags',
@@ -171,6 +171,7 @@ export function filterOptions(ros) {
     if (!PAYMENT_STATUSES.includes(status)) paymentStatuses.push(status);
   }
   return {
+    advisors: uniqueSorted(ros.map((ro) => ro.advisor)),
     techs: uniqueSorted(ros.map((ro) => ro.tech)),
     salespeople: uniqueSorted(ros.map((ro) => ro.salesperson)),
     models: uniqueSorted(ros.map((ro) => ro.vehicleModel)),
@@ -282,6 +283,7 @@ function buildRo(rows) {
 
   const laborTotal = sumMoney(lines.map((line) => line.laborAmount));
   const partsTotal = sumMoney(lines.map((line) => line.partsAmount));
+  const roTotal = firstValue(rows, 'roTotal');
   const bucket = earliestBucket(rows);
 
   return {
@@ -301,8 +303,8 @@ function buildRo(rows) {
     advisor: firstText(rows, 'advisor'),
     tech: firstText(rows, 'tech'),
     salesperson: firstText(rows, 'salesperson'),
-    roTotal: firstValue(rows, 'roTotal'),
-    cardTotal: cardTotalFor(firstValue(rows, 'roTotal'), lines),
+    roTotal,
+    cardTotal: cardTotalFor(roTotal, lines),
     partsTotal,
     laborTotal,
     estGross: laborTotal,
@@ -344,7 +346,7 @@ function earliestBucket(rows) {
       bestIndex = index;
     }
   }
-  return best || firstText(rows, 'bucket');
+  return best || UNASSIGNED;
 }
 
 function firstText(rows, key) {
@@ -426,8 +428,7 @@ export function presentRos(ros, showGross) {
 }
 
 export function parsePhone(value) {
-  if (value == null || value === '') return '';
-  return String(value).replace(/\D/g, '');
+  return normalizePhone(value);
 }
 
 export function parseText(value) {
