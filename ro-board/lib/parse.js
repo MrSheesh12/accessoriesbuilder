@@ -7,6 +7,7 @@ export const COLUMNS = [
   'stage',
   'bucket',
   'customer',
+  'customer_phone',
   'dms_customer_no',
   'vehicle',
   'vin',
@@ -107,7 +108,7 @@ export function parseGrid(rows) {
   const headerEmpty = headerRow.every((cell) => cell == null || String(cell).trim() === '');
   if (headerEmpty) warnings.push('Header row is missing.');
   else {
-    const missing = COLUMNS.filter((name) => !headerIndex.has(name));
+    const missing = COLUMNS.filter((name) => name !== 'customer_phone' && !headerIndex.has(name));
     if (missing.length) warnings.push(`Missing column: ${missing.join(', ')}.`);
   }
   const flat = [];
@@ -217,6 +218,7 @@ function parseRow(row, headerIndex) {
     stage: text('stage'),
     bucket: text('bucket'),
     customer: text('customer'),
+    customerPhone: text('customer_phone'),
     dmsCustomerNo: text('dms_customer_no'),
     vehicle: text('vehicle'),
     vin: text('vin'),
@@ -291,6 +293,7 @@ function buildRo(rows) {
     bucket,
     bucketKey: bucketKey(bucket),
     customer: firstText(rows, 'customer'),
+    customerPhone: firstText(rows, 'customerPhone'),
     dmsCustomerNo: firstText(rows, 'dmsCustomerNo'),
     vehicle: firstText(rows, 'vehicle'),
     vehicleModel: vehicleModel(firstText(rows, 'vehicle')),

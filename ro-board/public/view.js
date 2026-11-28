@@ -24,15 +24,51 @@ export function emptyMessage({ bucketLabel = '', query = '', flags = [], narrowe
   return 'No repair orders match.';
 }
 
+export const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
+
+export function digitsOnly(value) {
+  return String(value || '').replace(/\D/g, '');
+}
+
+/** Full 10-digit match, or an exact last-4 match. Shorter fragments do not match. */
+export function matchesPhone(phone, query) {
+  const q = digitsOnly(query);
+  const stored = digitsOnly(phone);
+  if (!q || stored.length < 4) return false;
+  if (q.length >= 10) return stored.endsWith(q.slice(-10));
+  if (q.length === 4) return stored.endsWith(q);
+  return false;
+}
+
 export function matchesSearch(ro, query) {
   const q = String(query || '').trim().toLowerCase();
   if (!q) return true;
   if (String(ro.ro || '').toLowerCase().includes(q)) return true;
   if (String(ro.customer || '').toLowerCase().includes(q)) return true;
+  if (String(ro.vehicle || '').toLowerCase().includes(q)) return true;
   const vin = String(ro.vin || '').replace(/\s+/g, '');
   const vin6 = vin.length >= 6 ? vin.slice(-6).toLowerCase() : '';
   if (vin6 && (vin6.includes(q) || q.includes(vin6))) return true;
-  return (ro.partNumbers || []).some((part) => String(part).toLowerCase().includes(q));
+  if ((ro.partNumbers || []).some((part) => String(part).toLowerCase().includes(q))) return true;
+  return matchesPhone(ro.customerPhone, query);
+}
+
+export function buildPanels(ros, buckets) {
+  return buckets.filter((bucket) => bucket.id !== 'flags').map((bucket, index) => {
+    const rows = ros.filter((ro) => ro.bucket === bucket.label);
+    return {
+      id: bucket.id,
+      label: bucket.label,
+      roman: ROMAN[index] || String(index + 1),
+      count: rows.length,
+      flagged: rows.filter((ro) => ro.flags.length > 0).length,
+      rows,
+    };
+  });
+}
+
+export function roNumberTone(ro) {
+  return ro.flags.length > 0 ? 'flagged' : 'plain';
 }
 
 export function filterBoard(ros, criteria = {}) {

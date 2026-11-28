@@ -490,11 +490,26 @@ const LINES = [
   },
 ];
 
+/** Fake 555-01xx numbers only, stored as 10 digits with no punctuation. */
+const DEMO_PHONES = {
+  930773: '5095550142',
+  930951: '5095550102',
+  931088: '5095550103',
+  931140: '5095550104',
+  931301: '5095550105',
+  931410: '5095550106',
+  931610: '5095550108',
+  931720: '5095550109',
+};
+
 export function sampleGrid(snapshotAt = '') {
   const stamp = String(snapshotAt || '').trim() || SAMPLE_UPDATED;
   return [
     ['last_updated', stamp],
     COLUMNS,
-    ...LINES.map((line) => COLUMNS.map((column) => (line[column] == null ? '' : line[column]))),
+    ...LINES.map((line) => COLUMNS.map((column) => {
+      if (column === 'customer_phone') return DEMO_PHONES[line.ro] || '';
+      return line[column] == null ? '' : line[column];
+    })),
   ];
 }

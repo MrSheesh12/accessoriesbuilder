@@ -1,10 +1,13 @@
 import {
+  buildPanels,
+  digitsOnly,
   displayCustomer,
   displayDash,
   displayVehicle,
   emptyMessage,
   filterBoard,
   partialPaymentNote,
+  roNumberTone,
 } from '/view.js';
 
 const KNOWN_BUCKETS = new Set([
@@ -42,6 +45,8 @@ const state = {
   flags: new Set(),
   selected: null,
   expanded: '',
+  collapsed: new Set(),
+  tab: 'board',
   filtersOpen: false,
   loginError: '',
   loadError: '',
@@ -189,43 +194,43 @@ function renderBoard() {
   document.title = 'RO Board';
   const board = state.board;
   app.replaceChildren();
-  const header = el('header', { class: 'top' });
-  const refresh = el('button', { id: 'refresh', class: 'ghost', type: 'button' }, [state.busy ? 'Refreshing…' : 'Refresh']);
+  const refresh = el('button', { id: 'refresh', class: 'bar-btn', type: 'button' }, [state.busy ? '…' : 'Refresh']);
   refresh.disabled = state.busy;
   refresh.addEventListener('click', () => loadBoard(true));
+  const bar = el('header', { class: 'dealer-bar' }, [
+    el('h1', { class: 'brand' }, ['RO Board']),
+    el('div', { class: 'bar-side' }, [
+      el('p', { id: 'updated', class: 'updated' }, [formatUpdated(board.lastUpdated)]),
+      refresh,
+    ]),
+  ]);
   const signOut = board.gate === false
     ? null
-    : el('button', { id: 'logout', class: 'ghost', type: 'button' }, ['Logout']);
+    : el('button', { id: 'logout', class: 'tab', type: 'button' }, ['Logout']);
   if (signOut) signOut.addEventListener('click', () => { logout(); });
-  const filters = el('button', { id: 'open-filters', class: 'ghost', type: 'button' }, [filterLabel()]);
+  const filters = el('button', { id: 'open-filters', class: 'tab', type: 'button' }, [filterLabel()]);
   filters.addEventListener('click', openFilters);
-  header.append(
-    el('div', { class: 'title-row' }, [
-      el('h1', {}, ['RO Board']),
-      el('div', { class: 'title-actions' }, [filters, signOut, refresh].filter(Boolean)),
-    ]),
-    el('p', { id: 'updated', class: 'updated' }, [formatUpdated(board.lastUpdated)]),
-  );
-  if (board.stale) {
-    header.append(el('p', { id: 'stale-banner', class: 'stale', role: 'status' }, [
-      'This update is older than the latest 7:30 AM PT run.',
-    ]));
-  }
-  if (board.loadWarning) {
-    header.append(el('p', { id: 'load-error', class: 'load-error', role: 'alert' }, [board.loadWarning]));
-  }
-  if (board.warnings?.length) {
-    header.append(el('p', { id: 'data-warning', class: 'load-error', role: 'alert' }, [board.warnings.join(' ')]));
-  }
-  if (state.loadError) {
-    header.append(el('p', { id: 'load-error', class: 'load-error', role: 'alert' }, [state.loadError]));
-  }
+  const boardTab = el('button', {
+    type: 'button',
+    class: 'tab',
+    'data-tab': 'board',
+    'aria-pressed': state.tab === 'board' ? 'true' : 'false',
+  }, ['Board']);
+  const searchTab = el('button', {
+    type: 'button',
+    class: 'tab',
+    'data-tab': 'search',
+    'aria-pressed': state.tab === 'search' ? 'true' : 'false',
+  }, ['Search']);
+  boardTab.addEventListener('click', () => { state.tab = 'board'; render(); });
+  searchTab.addEventListener('click', () => { state.tab = 'search'; render(); });
+  const tabs = el('nav', { class: 'tabs' }, [boardTab, searchTab, filters, signOut].filter(Boolean));
   const searchForm = el('form', { id: 'search-form', class: 'search-form', role: 'search' });
   const search = el('input', {
     id: 'search',
     class: 'search',
     type: 'search',
-    placeholder: 'RO, customer, VIN last 6, parts',
+    placeholder: 'Go to RO...',
     'aria-label': 'Search repair orders',
     autocomplete: 'off',
     value: state.query,
@@ -234,57 +239,77 @@ function renderBoard() {
     state.query = search.value;
     updateList();
   });
-  searchForm.addEventListener('submit', (event) => event.preventDefault());
-  searchForm.append(search);
-  header.append(searchForm, renderChips(), renderFlagChips());
-  app.append(header, el('main', { id: 'list', class: 'list' }), renderTotals([]));
-  updateList();
-  if (state.filtersOpen) openFilters();
-}
-
-function renderChips() {
-  const row = el('div', { id: 'chips', class: 'chips' });
-  for (const bucket of state.board.buckets) {
-    const button = el('button', {
-      type: 'button',
-      class: 'chip',
-      'data-bucket': bucket.id,
-      'aria-pressed': state.bucket === bucket.id ? 'true' : 'false',
-    }, [bucket.label, el('span', { class: 'count' }, [String(bucket.count)])]);
-    button.addEventListener('click', () => {
-      state.bucket = state.bucket === bucket.id ? '' : bucket.id;
-      updateList();
-      for (const chip of row.querySelectorAll('[data-bucket]')) {
-        chip.setAttribute('aria-pressed', chip.dataset.bucket === state.bucket ? 'true' : 'false');
-      }
-    });
-    row.append(button);
+  const go = el('button', { class: 'search-go', type: 'submit', 'aria-label': 'Search' }, ['Search']);
+  searchForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    state.query = search.value;
+    updateList();
+  });
+  searchForm.append(search, go);
+  const banners = el('div', { class: 'banners' });
+  if (board.stale) {
+    banners.append(el('p', { id: 'stale-banner', class: 'stale', role: 'status' }, [
+      'This update is older than the latest 7:30 AM PT run.',
+    ]));
   }
-  return row;
+  if (board.loadWarning) banners.append(el('p', { id: 'load-error', class: 'load-error', role: 'alert' }, [board.loadWarning]));
+  if (board.warnings?.length) banners.append(el('p', { id: 'data-warning', class: 'load-error', role: 'alert' }, [board.warnings.join(' ')]));
+  if (state.loadError) banners.append(el('p', { id: 'load-error', class: 'load-error', role: 'alert' }, [state.loadError]));
+  app.append(bar, tabs, searchForm, renderFlagChips(), banners, el('main', { id: 'list', class: 'list' }), renderTotals([]));
+  updateList();
+  if (state.tab === 'search') search.focus();
+  if (state.filtersOpen) openFilters();
 }
 
 function updateList() {
   const list = document.querySelector('#list');
   const ros = visibleRos();
+  const filtering = Boolean(state.query.trim()) || state.flags.size > 0
+    || state.techs.size + state.sales.size + state.models.size + state.payments.size > 0;
+  const panels = buildPanels(ros, state.board.buckets).filter((panel) => !filtering || panel.count > 0);
   list.replaceChildren();
   if (ros.length === 0) {
-    const bucket = state.board.buckets.find((item) => item.id === state.bucket);
     list.append(el('p', { id: 'empty-state', class: 'empty' }, [
       emptyMessage({
-        bucketLabel: bucket && state.bucket !== 'flags' ? bucket.label : '',
         query: state.query,
         flags: [...state.flags],
         narrowed: state.techs.size + state.sales.size + state.models.size + state.payments.size > 0,
         total: state.board.ros.length,
       }),
     ]));
-  } else {
-    for (const ro of ros) list.append(renderCard(ro));
   }
+  panels.forEach((panel, index) => list.append(renderPanel(panel, index)));
   const totals = document.querySelector('.totals');
   totals.replaceWith(renderTotals(ros));
   const filters = document.querySelector('#open-filters');
   if (filters) filters.textContent = filterLabel();
+}
+
+function renderPanel(panel, index) {
+  const open = !state.collapsed.has(panel.id);
+  const tone = index <= 3 ? 'tone-early' : (index <= 5 ? 'tone-active' : 'tone-closed');
+  const head = el('button', {
+    type: 'button',
+    class: `panel-head ${tone}`,
+    'data-bucket': panel.id,
+    'data-count': String(panel.count),
+    'data-flagged': String(panel.flagged),
+    'aria-expanded': open ? 'true' : 'false',
+  }, [
+    el('span', { class: 'panel-title' }, [`${panel.roman} · ${panel.label} (${panel.count})`]),
+    panel.flagged > 0 ? el('span', { class: 'flag-badge' }, [`+${panel.flagged}`]) : null,
+  ]);
+  head.addEventListener('click', () => {
+    if (state.collapsed.has(panel.id)) state.collapsed.delete(panel.id);
+    else state.collapsed.add(panel.id);
+    updateList();
+  });
+  const body = el('div', { class: 'panel-body' });
+  if (open) {
+    if (panel.rows.length === 0) body.append(el('p', { class: 'empty' }, ['No repair orders in this bucket.']));
+    panel.rows.forEach((ro, rowIndex) => body.append(renderCard(ro, rowIndex)));
+  }
+  return el('section', { class: 'panel' }, [head, body]);
 }
 
 function renderFlagChips() {
@@ -324,45 +349,34 @@ function renderFlagChipState() {
   row.replaceWith(renderFlagChips());
 }
 
-function renderCard(ro) {
-  const block = el('article', { class: 'ro-block', 'data-ro': ro.ro });
+function renderCard(ro, rowIndex) {
+  const block = el('article', { class: `ro-block ${rowIndex % 2 ? 'zebra' : ''}`, 'data-ro': ro.ro });
   const customer = displayCustomer(ro.customer);
   const vehicle = displayVehicle(ro.vehicle);
+  const tone = roNumberTone(ro);
   const button = el('button', { type: 'button', class: 'card', 'aria-expanded': state.expanded === ro.ro ? 'true' : 'false' });
   button.setAttribute('aria-label', [
     `RO ${ro.ro}`,
     customer,
     vehicle,
-    ro.tech || 'No tech',
-    ro.bucket,
+    formatDays(ro.daysOpen),
     formatMoney(ro.cardTotal),
     ro.paymentStatus,
-    ro.flags.map(labelFor).join(', '),
+    tone === 'flagged' ? 'flagged' : '',
   ].filter(Boolean).join(', '));
-  const pills = el('div', { class: 'card-chips' });
-  pills.append(el('span', { class: `badge ${bucketClass(ro)}` }, [ro.bucket || 'No bucket']));
-  for (const flag of ro.flags) pills.append(el('span', { class: 'pill' }, [labelFor(flag)]));
-  const payment = el('div', { class: 'pay-line' }, [
-    el('span', { class: paymentClass(ro.paymentStatus) }, [ro.paymentStatus || '—']),
-  ]);
-  const note = partialPaymentNote(ro, state.board.lastUpdated);
-  if (note) {
-    payment.append(el('span', { class: note.old ? 'pay-note old' : 'pay-note', 'data-pay-checked': note.text }, [note.text]));
-  }
+  const number = el('span', { class: `ro-num ${tone}` }, [ro.ro]);
+  if (tone === 'flagged') number.append(el('span', { class: 'flag-mark', 'aria-hidden': 'true' }, ['⚑']));
+  const labor = `L ${formatMoney(ro.laborTotal)} · P ${formatMoney(ro.partsTotal)}`;
   button.append(
-    el('div', { class: 'who' }, [
-      el('span', { class: 'ro-num' }, [ro.ro]),
-      el('span', {}, [customer]),
-    ]),
-    el('div', { class: 'money' }, [formatMoney(ro.cardTotal)]),
-    el('div', { class: 'line2' }, [`${vehicle} · ${ro.tech || '—'}`]),
-    pills,
-    payment,
+    el('span', { class: ro.paymentStatus === 'Paid' ? 'pay-sq paid' : 'pay-sq', 'aria-hidden': 'true' }),
+    el('span', { class: 'line1' }, [number, el('span', { class: 'cust' }, [customer])]),
+    el('span', { class: 'days' }, [formatDaysShort(ro.daysOpen)]),
+    el('span', { class: 'meta' }, [`${vehicle} · ${labor}`]),
+    el('span', { class: 'money' }, [formatMoney(ro.cardTotal)]),
   );
   button.addEventListener('click', () => {
     state.expanded = state.expanded === ro.ro ? '' : ro.ro;
     updateList();
-    if (state.expanded) document.querySelector(`#detail`)?.scrollIntoView({ block: 'nearest' });
   });
   block.append(button);
   if (state.expanded === ro.ro) block.append(renderExpansion(ro));
@@ -399,9 +413,12 @@ function renderExpansion(ro) {
     copyRo(ro.ro, copy);
   });
   const note = partialPaymentNote(ro, state.board.lastUpdated);
+  const phone = renderPhone(ro);
   const main = el('div', { id: 'detail', class: 'detail' });
-  main.append(
+  const parts = [
     el('div', { class: 'detail-actions' }, [copy]),
+    phone,
+    note ? el('p', { class: note.old ? 'pay-note old' : 'pay-note', 'data-pay-checked': note.text }, [note.text]) : null,
     section('Lines', renderLines(ro)),
     section('Totals', renderMoneyTotals(ro)),
     section('Parts', renderParts(ro)),
@@ -409,8 +426,8 @@ function renderExpansion(ro) {
     section('Notes', el('div', { class: 'note' }, [text(ro.notes)])),
     section('Flags', renderFlagWords(ro)),
     section('All fields', renderFields(ro)),
-  );
-  if (note) main.insertBefore(el('p', { class: note.old ? 'pay-note old' : 'pay-note' }, [note.text]), main.children[3] || null);
+  ].filter(Boolean);
+  main.append(...parts);
   return main;
 }
 
@@ -699,6 +716,21 @@ function formatDays(value) {
   if (value == null) return '—';
   const rounded = Math.round(value * 10) / 10;
   return `${rounded} ${rounded === 1 ? 'day' : 'days'}`;
+}
+
+function formatDaysShort(value) {
+  if (value == null) return '—';
+  return `${Math.round(value)}d`;
+}
+
+function renderPhone(ro) {
+  const digits = digitsOnly(ro.customerPhone);
+  if (digits.length !== 10) return null;
+  const pretty = `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+  return el('p', { class: 'phone' }, [
+    'Phone ',
+    el('a', { href: `tel:${digits}` }, [pretty]),
+  ]);
 }
 
 function formatBool(value) {

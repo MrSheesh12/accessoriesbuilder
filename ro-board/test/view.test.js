@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { flagLabel, parseGrid } from '../lib/parse.js';
+import { BUCKETS, bucketKey, flagLabel, parseGrid } from '../lib/parse.js';
 import { sampleGrid } from '../lib/sample.js';
 import {
+  buildPanels,
   displayCustomer,
   displayDash,
   displayVehicle,
@@ -11,8 +12,10 @@ import {
   filterBoard,
   isPaymentCheckOld,
   isSnapshotStale,
+  matchesPhone,
   matchesSearch,
   partialPaymentNote,
+  roNumberTone,
 } from '../public/view.js';
 
 const board = parseGrid(sampleGrid());
@@ -35,9 +38,70 @@ test('search matches RO, customer, VIN last 6, and part numbers', () => {
   assert.deepEqual(filterBoard(board.ros, { query: 'morgan' }).map((ro) => ro.ro), ['930773']);
   assert.deepEqual(filterBoard(board.ros, { query: 'A00951' }).map((ro) => ro.ro), ['930951']);
   assert.equal(matchesSearch(board.ros.find((ro) => ro.ro === '930951'), 'FW1E87'), false);
-  assert.equal(matchesSearch(board.ros.find((ro) => ro.ro === '930773'), 'Silverado'), false);
+  assert.equal(matchesSearch(board.ros.find((ro) => ro.ro === '930773'), 'Silverado'), true);
   assert.deepEqual(filterBoard(board.ros, { query: 'UPF-MF-220' }).map((ro) => ro.ro), ['930773']);
 });
+
+test('phone search matches the full number or the last four digits only', () => {
+  const ro = board.ros.find((item) => item.ro === '930773');
+  assert.equal(ro.customerPhone, '5095550142');
+  for (const query of ['(509) 555-0142', '5095550142', '0142']) {
+    assert.deepEqual(filterBoard(board.ros, { query }).map((item) => item.ro), ['930773']);
+  }
+  assert.equal(matchesPhone(ro.customerPhone, '( ) -'), false);
+  assert.equal(matchesPhone(ro.customerPhone, '   '), false);
+  assert.equal(matchesPhone('', '0142'), false);
+  assert.equal(matchesPhone(ro.customerPhone, '5550'), false);
+  const blank = board.ros.find((item) => item.ro === '931502');
+  assert.equal(blank.customerPhone, '');
+  assert.equal(matchesSearch(blank, '0142'), false);
+});
+
+test('each panel count matches its rows and flagged numbers are marked', () => {
+  const panels = buildPanels(board.ros, BUCKETS.map((label) => ({ id: bucketKey(label), label })));
+  assert.equal(panels.length, 8);
+  for (const panel of panels) {
+    assert.equal(panel.count, panel.rows.length, panel.label);
+    assert.equal(panel.flagged, panel.rows.filter((ro) => ro.flags.length > 0).length);
+  }
+  assert.equal(roNumberTone(board.ros.find((ro) => ro.ro === '930951')), 'flagged');
+  assert.equal(roNumberTone(board.ros.find((ro) => ro.ro === '930773')), 'plain');
+});
+
+test('sampled colors meet a 4.5:1 contrast ratio', () => {
+  const pairs = [
+    ['#ffffff', '#3D6E92'],
+    ['#ffffff', '#3A7D40'],
+    ['#ffffff', '#5F6B6C'],
+    ['#ffffff', '#AD1310'],
+    ['#A34F00', '#ffffff'],
+    ['#A34F00', '#DBE6EE'],
+    ['#1F5FA8', '#ffffff'],
+    ['#1F5FA8', '#DBE6EE'],
+    ['#111111', '#BED2E0'],
+    ['#111111', '#DBE6EE'],
+    ['#ffffff', '#000000'],
+  ];
+  for (const [foreground, background] of pairs) {
+    const ratio = contrastRatio(foreground, background);
+    assert.ok(ratio >= 4.5, `${foreground} on ${background} is ${ratio.toFixed(2)}`);
+  }
+});
+
+function contrastRatio(foreground, background) {
+  const lighter = Math.max(relativeLuminance(foreground), relativeLuminance(background));
+  const darker = Math.min(relativeLuminance(foreground), relativeLuminance(background));
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+function relativeLuminance(hex) {
+  const value = parseInt(hex.slice(1), 16);
+  const channels = [(value >> 16) & 255, (value >> 8) & 255, value & 255].map((channel) => {
+    const scaled = channel / 255;
+    return scaled <= 0.03928 ? scaled / 12.92 : ((scaled + 0.055) / 1.055) ** 2.4;
+  });
+  return (0.2126 * channels[0]) + (0.7152 * channels[1]) + (0.0722 * channels[2]);
+}
 
 test('stale banner follows the 7:30 AM PT run, including a late stamp', () => {
   const wednesdayAfternoon = Date.parse('2026-11-25T15:00:00-08:00');

@@ -78,12 +78,18 @@ try {
     if (!/match/i.test(empty)) throw new Error(empty);
     await setSearch(page, '');
 
-    await page.click('[data-bucket="approval-waiting"]');
-    await page.waitForFunction(() => {
-      const cards = [...document.querySelectorAll('#list [data-ro]')];
-      return cards.length === 1 && cards[0].dataset.ro === '930773';
-    });
-    await page.click('[data-bucket="approval-waiting"]');
+    const approval = await page.$eval('[data-bucket="approval-waiting"]', (node) => ({
+      text: node.textContent,
+      count: Number(node.dataset.count),
+      rows: node.parentElement.querySelectorAll('[data-ro]').length,
+    }));
+    if (!approval.text.includes('II · Approval & Waiting')) throw new Error(approval.text);
+    if (approval.count !== approval.rows) throw new Error(`panel count ${approval.count} rows ${approval.rows}`);
+    const flagged = await page.$eval('[data-ro="930951"] .ro-num', (node) => ({
+      tone: node.className,
+      text: node.textContent,
+    }));
+    if (!flagged.tone.includes('flagged') || !flagged.text.includes('⚑')) throw new Error(JSON.stringify(flagged));
 
     await page.click('[data-flag="no_prices"]');
     await page.click('[data-flag="wrong_labor_type"]');
@@ -101,15 +107,23 @@ try {
 
     const unknown = await page.$eval('[data-ro="931410"]', (node) => node.innerText);
     if (!unknown.includes('Unknown customer')) throw new Error(unknown);
-    if (!unknown.includes('Placeholder customer (find real buyer)')) throw new Error(unknown);
+    if (!unknown.includes('⚑')) throw new Error(unknown);
     const blankVehicle = await page.$eval('[data-ro="931502"]', (node) => node.innerText);
     if (!blankVehicle.includes('Unknown vehicle')) throw new Error(blankVehicle);
+    await page.click('[data-ro="931140"] button.card');
+    await page.waitForSelector('[data-ro="931140"] [data-pay-checked]');
     const partial = await page.$eval('[data-ro="931140"]', (node) => node.innerText);
     if (!partial.includes('Payment checked Nov 18')) throw new Error(partial);
-    const oldPartial = await page.$eval('[data-ro="931088"] [data-pay-checked]', (node) => node.className);
-    if (!oldPartial.includes('old')) throw new Error(oldPartial);
-    const paid = await page.$eval('[data-ro="931301"]', (node) => node.innerText);
-    if (!paid.includes('Paid') || !paid.includes('$0.00')) throw new Error(paid);
+    const oldPartial = await page.$eval('[data-ro="931088"] button.card', (node) => node.click());
+    await page.waitForSelector('[data-ro="931088"] [data-pay-checked]');
+    const oldClass = await page.$eval('[data-ro="931088"] [data-pay-checked]', (node) => node.className);
+    if (!oldClass.includes('old')) throw new Error(oldClass);
+    void oldPartial;
+    const paid = await page.$eval('[data-ro="931301"]', (node) => ({
+      text: node.innerText,
+      paid: Boolean(node.querySelector('.pay-sq.paid')),
+    }));
+    if (!paid.paid || !paid.text.includes('$0.00')) throw new Error(paid.text);
 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
     if (overflow) throw new Error('page scrolls sideways');
@@ -117,19 +131,33 @@ try {
     await page.click('#refresh');
     await page.waitForFunction(() => document.querySelector('#refresh')?.textContent === 'Refresh');
     await page.waitForSelector('#stale-banner');
+    await page.evaluate(() => {
+      const open = document.querySelector('#detail');
+      open?.closest('[data-ro]')?.querySelector('button.card')?.click();
+    });
+    await page.waitForFunction(() => !document.querySelector('#detail'));
     await page.screenshot({ path: path.join(artifacts, 'ro-board-list.png') });
 
     await page.click('[data-ro="930773"] button.card');
     await page.waitForSelector('#detail');
     const detailText = await page.$eval('#detail', (node) => node.innerText);
-    for (const expected of ['UPFIT mud flaps', 'IAM', '$500.01', '$49.99', 'Est. gross', '—']) {
+    for (const expected of ['UPFIT mud flaps', 'IAM', '$500.01', '$49.99', 'Est. gross', '—', '(509) 555-0142']) {
       if (!detailText.includes(expected)) throw new Error(`930773 detail missing ${expected}`);
     }
+    const tel = await page.$eval('#detail a[href^="tel:"]', (node) => node.getAttribute('href'));
+    if (tel !== 'tel:5095550142') throw new Error(tel);
     await page.click('#copy-ro');
     await page.waitForFunction(() => document.querySelector('#copy-ro')?.textContent === 'Copied');
     const copied = await page.evaluate(async () => navigator.clipboard.readText());
     if (copied !== '930773') throw new Error(`copied ${copied}`);
     await page.screenshot({ path: path.join(artifacts, 'ro-board-detail.png') });
+    await page.click('[data-ro="930773"] button.card');
+    await setSearch(page, '(509) 555-0142');
+    await page.waitForFunction(() => {
+      const cards = [...document.querySelectorAll('#list [data-ro]')];
+      return cards.length === 1 && cards[0].dataset.ro === '930773';
+    });
+    await page.screenshot({ path: path.join(artifacts, 'ro-board-search.png') });
 
     await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
     const dark = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
