@@ -36,7 +36,7 @@ body {
   -webkit-text-size-adjust: 100%;
 }
 
-button, input { font: inherit; color: inherit; }
+button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 button, .card, .panel-head, .tab, .search-go { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 
@@ -131,7 +131,7 @@ input[type="password"], input[type="search"], .search {
 
 .updated {
   margin: 0;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.2;
   text-align: right;
 }
@@ -227,6 +227,11 @@ input[type="password"], input[type="search"], .search {
 
 .stale { background: #fff4d6; color: #6b4a00; }
 .load-error { background: #fde8e4; color: var(--danger); }
+.load-error-with-retry { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.load-error-with-retry p { margin: 0; }
+.retry { align-self: flex-start; padding: 0 12px; }
+.filter-status { margin: 0; padding: 0 0 8px; color: var(--muted); font-size: 13px; }
+.filter-status:empty { padding: 0; }
 
 .list {
   display: flex;
@@ -251,6 +256,8 @@ input[type="password"], input[type="search"], .search {
   font-size: 14px;
   font-weight: 700;
 }
+
+.panel-head[aria-disabled="true"] { cursor: default; }
 
 .tone-early { background: var(--early); }
 .tone-active { background: var(--active); }
@@ -347,7 +354,7 @@ input[type="password"], input[type="search"], .search {
   font-size: 13px;
 }
 
-.detail-actions { display: flex; justify-content: flex-end; }
+.detail-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .ghost {
   border: 1px solid var(--line);
   background: #fff;
@@ -356,13 +363,13 @@ input[type="password"], input[type="search"], .search {
   font-weight: 700;
 }
 
-.phone { margin: 6px 0; font-size: 14px; }
-.phone a { color: var(--link); font-weight: 700; }
+.detail-call { display: inline-flex; align-items: center; color: var(--link); text-decoration: none; }
 .pay-note { margin: 4px 0 8px; font-size: 13px; }
 .pay-note.old { color: var(--muted); }
 
-.line-card { padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.line-card { padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; overflow-wrap: anywhere; }
 .line-money { font-variant-numeric: tabular-nums; }
+.line-parts { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 4px; color: var(--muted); }
 .section h2 {
   margin: 12px 0 6px;
   font-size: 12px;
@@ -370,15 +377,21 @@ input[type="password"], input[type="search"], .search {
   text-transform: uppercase;
   color: var(--muted);
 }
-.totals-grid, .parts-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.detail-summary, .totals-grid, .parts-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
 .stat, .note {
   border: 1px solid var(--line);
   border-radius: 6px;
   padding: 8px;
   background: #fff;
+  overflow-wrap: anywhere;
 }
 .stat span { display: block; color: var(--muted); font-size: 12px; }
 .stat strong { font-size: 16px; font-variant-numeric: tabular-nums; }
+.detail-summary .stat strong { font-size: 14px; }
 .note { white-space: pre-wrap; }
 .flag-list { margin: 0; padding-left: 18px; }
 .fields div {
@@ -431,6 +444,8 @@ input[type="password"], input[type="search"], .search {
 }
 .sheet h2 { margin: 0; font-size: 18px; }
 .sheet h3 { margin: 14px 0 8px; font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.advisor-choice { display: grid; gap: 6px; margin-top: 12px; }
+.advisor-select { width: 100%; min-height: 44px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); font-size: 16px; }
 .choices, .sheet-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .sheet-actions { margin-top: 12px; }
 .sheet-actions .primary, .sheet-actions .ghost { flex: 1; }

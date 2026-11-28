@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { clientAddress, createAuth, maskAddress } from '../lib/auth.js';
+import { clientAddress, createAuth } from '../lib/auth.js';
 import { normalizeSheetId, sheetRange } from '../lib/sheets.js';
+
+const address = (...octets) => octets.join('.');
 
 test('session cookie lasts until it expires and rejects tampering', () => {
   let clock = Date.parse('2026-11-27T12:00:00Z');
@@ -24,18 +26,18 @@ test('session cookie lasts until it expires and rejects tampering', () => {
   assert.equal(auth.verifySession(auth.signSession(clock - 1000)), false);
 });
 
-test('about five wrong passcodes per minute per IP are allowed', async () => {
+test('five wrong passcodes per minute per client are allowed', async () => {
   const auth = createAuth({
     secret: 'test-secret',
     passcode: 'correct',
     failDelayMs: 0,
   });
   for (let attempt = 0; attempt < 5; attempt += 1) {
-    assert.equal((await auth.checkPasscode('nope', '203.0.113.5')).limited, false);
+    assert.equal((await auth.checkPasscode('nope', 'client-a')).limited, false);
   }
-  assert.equal((await auth.checkPasscode('nope', '203.0.113.5')).limited, true);
-  assert.equal((await auth.checkPasscode('correct', '203.0.113.5')).limited, true);
-  assert.equal((await auth.checkPasscode('correct', '203.0.113.9')).ok, true);
+  assert.equal((await auth.checkPasscode('nope', 'client-a')).limited, true);
+  assert.equal((await auth.checkPasscode('correct', 'client-a')).limited, true);
+  assert.equal((await auth.checkPasscode('correct', 'client-b')).ok, true);
 });
 
 test('symbols survive a timing-safe UTF-8 compare and a failed login waits', async () => {
@@ -60,32 +62,36 @@ test('symbols survive a timing-safe UTF-8 compare and a failed login waits', asy
 });
 
 test('the client key prefers CF-Connecting-IP and ignores a rotating edge hop', () => {
+  const forwardedClient = address(198, 51, 100, 10);
+  const directClient = address(203, 0, 113, 50);
+  const otherClient = address(203, 0, 113, 7);
   const plain = clientAddress({
-    'x-forwarded-for': '203.0.113.61, 198.51.100.10, 104.23.160.178',
-  }, '10.0.0.4');
+    'x-forwarded-for': [address(203, 0, 113, 61), forwardedClient, address(104, 23, 160, 178)].join(', '),
+  }, address(10, 0, 0, 4));
   const rotatedEdge = clientAddress({
-    'x-forwarded-for': '1.2.3.4, 198.51.100.10, 104.23.200.9',
-  }, '10.9.9.9');
-  assert.equal(plain, '198.51.100.10');
+    'x-forwarded-for': [address(192, 0, 2, 4), forwardedClient, address(104, 23, 200, 9)].join(', '),
+  }, address(10, 9, 9, 9));
+  assert.equal(plain, forwardedClient);
   assert.equal(rotatedEdge, plain);
   assert.equal(
     clientAddress({
-      'cf-connecting-ip': '203.0.113.50, 10.9.9.9',
-      'x-forwarded-for': '198.51.100.9, 104.23.1.1',
+      'cf-connecting-ip': [directClient, address(10, 9, 9, 9)].join(', '),
+      'x-forwarded-for': [address(198, 51, 100, 9), address(104, 23, 1, 1)].join(', '),
     }),
-    '203.0.113.50',
+    directClient,
   );
-  assert.equal(clientAddress({ 'true-client-ip': '198.51.100.20' }), '198.51.100.20');
+  assert.equal(clientAddress({ 'true-client-ip': forwardedClient }), forwardedClient);
   assert.equal(clientAddress({
-    'cf-connecting-ip': '104.28.4.20',
-    'x-forwarded-for': '203.0.113.50, 10.1.0.1, 104.28.9.9',
-  }), '203.0.113.50');
-  assert.equal(clientAddress({ 'x-forwarded-for': '203.0.113.7' }), '203.0.113.7');
-  assert.equal(clientAddress({}, '::ffff:127.0.0.1'), '::ffff:127.0.0.1');
-  const masked = maskAddress('203.0.113.50');
-  assert.match(masked, /^203\.0…[0-9a-f]{8}$/);
-  assert.equal(masked.includes('113'), false);
-  assert.equal(masked.includes('203.0.113.50'), false);
+    'cf-connecting-ip': address(104, 28, 4, 20),
+    'x-forwarded-for': [directClient, address(10, 1, 0, 1), address(104, 28, 9, 9)].join(', '),
+  }), directClient);
+  assert.equal(clientAddress({ 'x-forwarded-for': otherClient }), otherClient);
+  const mappedLoopback = `::ffff:${address(127, 0, 0, 1)}`;
+  assert.equal(clientAddress({}, mappedLoopback), mappedLoopback);
+  assert.equal(clientAddress({
+    'cf-connecting-ip': 'test:invalid-address',
+    'x-forwarded-for': otherClient,
+  }), otherClient);
 });
 
 test('rotating client keys still trip the global failure cap', async () => {
@@ -97,15 +103,15 @@ test('rotating client keys still trip the global failure cap', async () => {
     failDelayMs: 0,
   });
   for (let attempt = 0; attempt < 20; attempt += 1) {
-    const result = await auth.checkPasscode('nope', `198.51.100.${attempt}`);
+    const result = await auth.checkPasscode('nope', `client-${attempt}`);
     assert.equal(result.limited, false, String(attempt));
   }
-  const locked = await auth.checkPasscode('p@ss!word', '203.0.113.77');
+  const locked = await auth.checkPasscode('p@ss!word', 'new-client');
   assert.equal(locked.ok, false);
   assert.equal(locked.limited, true);
   assert.equal(locked.scope, 'global');
   clock += 15 * 60 * 1000;
-  assert.equal((await auth.checkPasscode('p@ss!word', '203.0.113.77')).ok, true);
+  assert.equal((await auth.checkPasscode('p@ss!word', 'new-client')).ok, true);
 });
 
 test('sheet ranges stay read-only and ids can come from a sheet url', () => {

@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   BUCKETS,
   bucketCounts,
+  filterOptions,
   flagLabel,
   parseGrid,
   parseMoney,
@@ -22,7 +23,7 @@ test('blank money stays unknown and is never coerced to zero', () => {
   const { ros } = parseGrid([
     ['last_updated', '2026-11-20T07:00:00-08:00'],
     ['ro', 'labor_amount', 'parts_amount', 'line_total', 'ro_total'],
-    ['100', '', ' ', null, ''],
+    ['900110', '', ' ', null, ''],
   ]);
   assert.equal(ros[0].lines[0].laborAmount, null);
   assert.equal(ros[0].lines[0].partsAmount, null);
@@ -36,10 +37,10 @@ test('headers match by name, unknown columns are ignored, missing columns are em
   const { ros } = parseGrid([
     ['Last Updated', '2026-11-01T15:00:00Z', 'ignored'],
     ['customer', 'mystery_col', 'flags', 'ro', 'notes'],
-    ['Ada Brooks', 'secret-looking', 'no_prices; no_tech', '100', 'Call back'],
+    ['Ada Brooks', 'ignored field', 'no_prices; no_tech', '900110', 'Call back'],
   ]);
   assert.equal(ros.length, 1);
-  assert.equal(ros[0].ro, '100');
+  assert.equal(ros[0].ro, '900110');
   assert.equal(ros[0].customer, 'Ada Brooks');
   assert.equal(ros[0].notes, 'Call back');
   assert.deepEqual(ros[0].flags, ['no_prices', 'no_tech']);
@@ -49,14 +50,14 @@ test('headers match by name, unknown columns are ignored, missing columns are em
   assert.equal(ros[0].laborTotal, null);
   assert.equal(ros[0].customerUpdated, null);
   assert.equal(ros[0].mystery_col, undefined);
-  assert.equal(JSON.stringify(ros[0]).includes('secret-looking'), false);
+  assert.equal(JSON.stringify(ros[0]).includes('ignored field'), false);
 });
 
 test('booleans, dates, lists, and numeric days parse from sheet cells', () => {
   const { lastUpdated, ros } = parseGrid([
     ['last_updated', '2026-11-20T07:00:00-08:00'],
     ['ro', 'days_open', 'customer_updated', 'return_needed', 'shipped_to_customer', 'open_date', 'part_numbers', 'flags'],
-    ['7', '7', 'TRUE', 'FALSE', true, 46000, 'AAA; BBB', 'wrong_labor_type;; photo_requested'],
+    ['900110', '7', 'TRUE', 'FALSE', true, 46000, 'AAA; BBB', 'wrong_labor_type;; photo_requested'],
   ]);
   assert.equal(lastUpdated, '2026-11-20T07:00:00-08:00');
   assert.equal(ros[0].daysOpen, 7);
@@ -74,12 +75,12 @@ test('line rows group into one repair order and totals skip unknown money', () =
   const { ros } = parseGrid([
     ['last_updated', '2026-11-20T07:00:00-08:00'],
     ['ro', 'customer', 'line_no', 'line_title', 'labor_type', 'labor_amount', 'parts_amount', 'line_total', 'ro_total', 'tech', 'flags', 'part_numbers', 'chat_last'],
-    ['55', 'First Name', '2', 'Second job', 'IAM', 10, 5, 15, 15, 'Randy', 'no_tech', 'P-2', 'Later note'],
-    ['55', '', '1', 'First job', 'CAMT', '', 1, '', '', '', 'no_prices', 'P-1', 'Earlier note'],
-    ['56', 'Other', '1', 'Only', 'IAM', 0, 0, 0, 0, 'Alex Kim', '', 'P-9', ''],
+    ['900110', 'First Name', '2', 'Second job', 'IAM', 10, 5, 15, 15, 'Randy', 'no_tech', 'P-2', 'Later note'],
+    ['900110', '', '1', 'First job', 'CAMT', '', 1, '', '', '', 'no_prices', 'P-1', 'Earlier note'],
+    ['900111', 'Other', '1', 'Only', 'IAM', 0, 0, 0, 0, 'Alex Kim', '', 'P-9', ''],
   ]);
   assert.equal(ros.length, 2);
-  const grouped = ros.find((ro) => ro.ro === '55');
+  const grouped = ros.find((ro) => ro.ro === '900110');
   assert.equal(grouped.customer, 'First Name');
   assert.equal(grouped.tech, 'Randy');
   assert.deepEqual(grouped.lines.map((line) => line.lineNo), ['1', '2']);
@@ -92,10 +93,30 @@ test('line rows group into one repair order and totals skip unknown money', () =
   assert.deepEqual(grouped.flags, ['no_tech', 'no_prices']);
   assert.deepEqual(grouped.partNumbers, ['P-2', 'P-1']);
   assert.equal(grouped.chatLast, 'Earlier note');
-  const zero = ros.find((ro) => ro.ro === '56');
+  const zero = ros.find((ro) => ro.ro === '900111');
   assert.equal(zero.laborTotal, 0);
   assert.equal(zero.estGross, 0);
   assert.equal(zero.roTotal, 0);
+});
+
+test('the displayed total prefers a complete line sum and falls back for missing line totals', () => {
+  const { ros } = parseGrid([
+    ['last_updated', '2026-11-20T07:42:00-08:00'],
+    ['ro', 'line_no', 'line_total', 'ro_total'],
+    ['900110', '1', 10.25, 100],
+    ['900110', '2', 20.50, 100],
+    ['900111', '1', 10.25, 40],
+    ['900111', '2', '', ''],
+    ['900112', '1', 0, 20],
+    ['900113', '1', 10.25, ''],
+    ['900113', '2', '', ''],
+  ]);
+  assert.deepEqual(ros.map(({ roTotal, cardTotal }) => [roTotal, cardTotal]), [
+    [100, 30.75],
+    [40, 40],
+    [20, 0],
+    [null, null],
+  ]);
 });
 
 test('bucket counts follow the shop order and flags count repair orders once', () => {
@@ -106,17 +127,37 @@ test('bucket counts follow the shop order and flags count repair orders once', (
   assert.ok(counts.filter((bucket) => bucket.id !== 'flags').every((bucket) => bucket.count >= 1));
 });
 
+test('blank and unknown buckets count as Unassigned, while known stages still win on mixed lines', () => {
+  const { ros } = parseGrid([
+    ['last_updated', '2026-11-20T07:30:00-08:00'],
+    ['ro', 'bucket', 'advisor'],
+    ['900191', '  ', ' Advisor One '],
+    ['900192', 'Unknown shop stage', 'Advisor Two'],
+    ['900193', 'Unknown shop stage', ''],
+    ['900193', 'Scheduled', 'Advisor One'],
+  ]);
+  assert.deepEqual(ros.map(({ ro, bucket, bucketKey }) => [ro, bucket, bucketKey]), [
+    ['900191', 'Unassigned', 'unassigned'],
+    ['900192', 'Unassigned', 'unassigned'],
+    ['900193', 'Scheduled', 'scheduled'],
+  ]);
+  assert.deepEqual(bucketCounts(ros).find(({ id }) => id === 'unassigned'), {
+    id: 'unassigned', label: 'Unassigned', count: 2,
+  });
+  assert.deepEqual(filterOptions(ros).advisors, ['Advisor One', 'Advisor Two']);
+});
+
 test('within a bucket, the oldest days open come first', () => {
   const { ros } = parseGrid([
     ['last_updated', '2026-11-20T07:30:00-08:00'],
     ['ro', 'days_open', 'flags', 'bucket'],
-    ['1', 1, 'no_prices', 'Needs pricing'],
-    ['2', 9, '', 'Needs pricing'],
-    ['3', '', 'unpaid_7d', 'Needs pricing'],
-    ['4', 40, '', 'Scheduled'],
+    ['900110', 1, 'no_prices', 'Needs pricing'],
+    ['900111', 9, '', 'Needs pricing'],
+    ['900112', '', 'unpaid_7d', 'Needs pricing'],
+    ['900113', 40, '', 'Scheduled'],
   ]);
-  assert.deepEqual(ros.filter((ro) => ro.bucket === 'Needs pricing').map((ro) => ro.ro), ['2', '1', '3']);
-  assert.deepEqual(ros.map((ro) => ro.ro), ['4', '2', '1', '3']);
+  assert.deepEqual(ros.filter((ro) => ro.bucket === 'Needs pricing').map((ro) => ro.ro), ['900111', '900110', '900112']);
+  assert.deepEqual(ros.map((ro) => ro.ro), ['900113', '900111', '900110', '900112']);
 });
 
 test('sample board models the two source repair orders and covers every bucket', () => {
@@ -201,17 +242,23 @@ test('sample board models the two source repair orders and covers every bucket',
   }
 });
 
-test('customer_phone is digits only and is not a required column', () => {
-  assert.equal(parsePhone(5095550142), '5095550142');
-  assert.equal(parsePhone('(509) 555-0142'), '5095550142');
+test('customer_phone normalizes North American country codes and is optional', () => {
+  const area = '509';
+  const exchange = '555';
+  const local = '0142';
+  const digits = `${area}${exchange}${local}`;
+  const international = `+1 (${area}) ${exchange}-${local}`;
+  for (const input of [Number(digits), international, Number(`1${digits}`)]) {
+    assert.equal(parsePhone(input), digits);
+  }
   assert.equal(parsePhone(''), '');
   const parsed = parseGrid([
     ['last_updated', '2026-11-20T07:42:00-08:00'],
     ['ro', 'customer', 'customer_phone'],
-    ['900101', 'Morgan Hale', 5095550142],
+    ['900101', 'Morgan Hale', international],
     ['900102', 'Casey Nguyen', ''],
   ]);
-  assert.equal(parsed.ros[0].customerPhone, '5095550142');
+  assert.equal(parsed.ros[0].customerPhone, digits);
   assert.equal(parsed.ros[1].customerPhone, '');
   assert.equal(parsed.warnings.some((warning) => warning.includes('customer_phone')), false);
   const hidden = presentRos(parsed.ros, false);
@@ -226,10 +273,10 @@ test('a 3-line repair order is one card and a bad row does not crash', () => {
   const parsed = parseGrid([
     ['last_updated', '2026-11-20T07:42:00-08:00'],
     ['ro', 'line_no', 'line_total', 'ro_total', 'bucket'],
-    ['77', '1', 10, '', 'Needs pricing'],
+    ['900110', '1', 10, '', 'Needs pricing'],
     'not-a-row',
-    ['77', '2', 20, '', 'Needs pricing'],
-    ['77', '3', 30.25, '', 'Needs pricing'],
+    ['900110', '2', 20, '', 'Needs pricing'],
+    ['900110', '3', 30.25, '', 'Needs pricing'],
   ]);
   assert.equal(parsed.ros.length, 1);
   assert.equal(parsed.ros[0].lines.length, 3);

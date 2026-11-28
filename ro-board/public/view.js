@@ -27,7 +27,21 @@ export function emptyMessage({ bucketLabel = '', query = '', flags = [], narrowe
 export const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
 
 export function digitsOnly(value) {
-  return String(value || '').replace(/\D/g, '');
+  return String(value ?? '').replace(/\D/g, '');
+}
+
+export function normalizePhone(value) {
+  const digits = digitsOnly(value);
+  return digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits;
+}
+
+export function callAction(value) {
+  const digits = normalizePhone(value);
+  if (digits.length !== 10) return null;
+  return {
+    href: `tel:+1${digits}`,
+    label: `Call (${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`,
+  };
 }
 
 /** Full 10-digit match, or an exact last-4 match. Shorter fragments do not match. */
@@ -56,17 +70,20 @@ export function matchesSearch(ro, query) {
 }
 
 export function buildPanels(ros, buckets) {
-  return buckets.filter((bucket) => bucket.id !== 'flags').map((bucket, index) => {
-    const rows = ros.filter((ro) => ro.bucket === bucket.label);
-    return {
-      id: bucket.id,
-      label: bucket.label,
-      roman: ROMAN[index] || String(index + 1),
-      count: rows.length,
-      flagged: rows.filter((ro) => ro.flags.length > 0).length,
-      rows,
-    };
-  });
+  const stages = buckets.filter((bucket) => bucket.id !== 'flags' && bucket.id !== 'unassigned');
+  const panels = stages.map((bucket, index) => ({ ...bucket, roman: ROMAN[index], rows: [] }));
+  const byLabel = new Map(panels.map((panel) => [panel.label, panel]));
+  const unassigned = { id: 'unassigned', label: 'Unassigned', rows: [] };
+  for (const ro of ros) {
+    const panel = byLabel.get(ro.bucket) || unassigned;
+    panel.rows.push(ro);
+  }
+  if (unassigned.rows.length) panels.push(unassigned);
+  return panels.map((panel) => ({
+    ...panel,
+    count: panel.rows.length,
+    flagged: panel.rows.filter((ro) => ro.flags.length > 0).length,
+  }));
 }
 
 export function roNumberTone(ro) {
@@ -116,6 +133,7 @@ export function filterBoard(ros, criteria = {}) {
     for (const flag of flags) {
       if (!ro.flags.includes(flag)) return false;
     }
+    if (criteria.advisor && ro.advisor !== criteria.advisor) return false;
     if (techs.length && !techs.includes(ro.tech)) return false;
     if (sales.length && !sales.includes(ro.salesperson)) return false;
     if (models.length && !models.includes(ro.vehicleModel)) return false;

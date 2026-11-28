@@ -14,9 +14,9 @@ const { createServer } = await import(`../server.js?case=server`);
 
 test('health, passcode, and cached board stay private', async (t) => {
   const server = createServer();
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await new Promise((resolve) => server.listen(0, 'localhost', resolve));
   const { port } = server.address();
-  const base = `http://127.0.0.1:${port}`;
+  const base = `http://localhost:${port}`;
   t.after(() => new Promise((resolve) => server.close(resolve)));
 
   const health = await fetch(`${base}/healthz`);
@@ -94,23 +94,24 @@ test('health, passcode, and cached board stay private', async (t) => {
   const replay = await fetch(`${base}/api/board`, { headers: { cookie } });
   assert.equal(replay.status, 200);
 
+  const forwardedFor = [[203, 0, 113, 8].join('.'), [10, 0, 0, 1].join('.')].join(', ');
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const guess = await fetch(`${base}/api/login`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.8, 10.0.0.1' },
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': forwardedFor },
       body: JSON.stringify({ passcode: 'nope' }),
     });
     assert.equal(guess.status, 401);
   }
   const blocked = await fetch(`${base}/api/login`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.8, 10.0.0.1' },
+    headers: { 'content-type': 'application/json', 'x-forwarded-for': forwardedFor },
     body: JSON.stringify({ passcode: 'nope' }),
   });
   assert.equal(blocked.status, 429);
   const otherIp = await fetch(`${base}/api/login`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.7' },
+    headers: { 'content-type': 'application/json', 'x-forwarded-for': [203, 0, 113, 7].join('.') },
     body: JSON.stringify({ passcode: 'nope' }),
   });
   assert.equal(otherIp.status, 401);

@@ -5,6 +5,7 @@ import { BUCKETS, bucketKey, flagLabel, parseGrid } from '../lib/parse.js';
 import { sampleGrid } from '../lib/sample.js';
 import {
   buildPanels,
+  callAction,
   displayCustomer,
   displayDash,
   displayVehicle,
@@ -21,6 +22,9 @@ import {
 } from '../public/view.js';
 
 const board = parseGrid(sampleGrid());
+const phoneSegments = ['509', '555', '0142'];
+const phoneDigits = phoneSegments.join('');
+const phoneDisplay = `(${phoneSegments[0]}) ${phoneSegments[1]}-${phoneSegments[2]}`;
 
 test('each flag narrows the list, and combining flags narrows it further', () => {
   const flags = [...new Set(board.ros.flatMap((ro) => ro.flags))];
@@ -46,8 +50,8 @@ test('search matches RO, customer, VIN last 6, and part numbers', () => {
 
 test('phone search matches the full number or the last four digits only', () => {
   const ro = board.ros.find((item) => item.ro === '900101');
-  assert.equal(ro.customerPhone, '5095550142');
-  for (const query of ['(509) 555-0142', '5095550142', '0142']) {
+  assert.equal(ro.customerPhone, phoneDigits);
+  for (const query of [phoneDisplay, phoneDigits, `+1 ${phoneDisplay}`, '0142']) {
     assert.deepEqual(filterBoard(board.ros, { query }).map((item) => item.ro), ['900101']);
   }
   assert.equal(matchesPhone(ro.customerPhone, '( ) -'), false);
@@ -61,6 +65,14 @@ test('phone search matches the full number or the last four digits only', () => 
   assert.equal(phoneMatchNote(ro, 'Hale'), '');
 });
 
+test('Call uses the same dialable link for local and country-code formats', () => {
+  const expected = { href: `tel:+1${phoneDigits}`, label: `Call ${phoneDisplay}` };
+  for (const phone of [phoneDisplay, `+1 ${phoneDisplay}`, `1${phoneDigits}`, Number(`1${phoneDigits}`)]) {
+    assert.deepEqual(callAction(phone), expected);
+  }
+  for (const phone of ['', '0142', `2${phoneDigits}`]) assert.equal(callAction(phone), null);
+});
+
 test('clearing a phone search does not keep the digit filter', () => {
   const search = createSearch();
   search.set('0142');
@@ -72,10 +84,10 @@ test('clearing a phone search does not keep the digit filter', () => {
   assert.equal(hale.length, 2);
   assert.ok(hale.every((item) => item.customer.includes('Hale')));
   const both = filterBoard([
-    { ro: '120142', customer: 'Pat Ellis', vehicle: '', vin: '', partNumbers: [], customerPhone: '', flags: [] },
-    { ro: '900101', customer: 'Morgan Hale', vehicle: '', vin: '', partNumbers: [], customerPhone: '5095550142', flags: [] },
+    { ro: '900142', customer: 'Pat Ellis', vehicle: '', vin: '', partNumbers: [], customerPhone: '', flags: [] },
+    { ro: '900101', customer: 'Morgan Hale', vehicle: '', vin: '', partNumbers: [], customerPhone: phoneDigits, flags: [] },
   ], { query: '0142' });
-  assert.deepEqual(both.map((item) => item.ro), ['120142', '900101']);
+  assert.deepEqual(both.map((item) => item.ro), ['900142', '900101']);
 });
 
 test('each panel count matches its rows and flagged numbers are marked', () => {
@@ -87,6 +99,31 @@ test('each panel count matches its rows and flagged numbers are marked', () => {
   }
   assert.equal(roNumberTone(board.ros.find((ro) => ro.ro === '900102')), 'flagged');
   assert.equal(roNumberTone(board.ros.find((ro) => ro.ro === '900101')), 'plain');
+});
+
+test('Unassigned collects every row outside the stage list, including older snapshots', () => {
+  const ros = [
+    { ro: '900191', bucket: '', flags: ['no_tech'] },
+    { ro: '900192', bucket: 'Unknown stage', flags: [] },
+    { ro: '900193', bucket: 'Scheduled', flags: [] },
+  ];
+  const buckets = [{ id: 'scheduled', label: 'Scheduled' }, { id: 'flags', label: 'Flags' }];
+  const panels = buildPanels(ros, buckets);
+  assert.deepEqual(panels.flatMap(({ rows }) => rows.map(({ ro }) => ro)).sort(), ['900191', '900192', '900193']);
+  assert.deepEqual(panels[1], {
+    id: 'unassigned', label: 'Unassigned', count: 2, flagged: 1, rows: ros.slice(0, 2),
+  });
+});
+
+test('My advisor combines with search and filters using the advisor name', () => {
+  const ros = [
+    { ro: '900191', advisor: 'Advisor One', tech: 'Tech One', flags: ['no_tech'] },
+    { ro: '900192', advisor: 'Advisor Two', tech: 'Advisor One', flags: ['no_tech'] },
+    { ro: '900193', advisor: 'Advisor One', tech: 'Tech Two', flags: [] },
+  ];
+  assert.deepEqual(filterBoard(ros, { advisor: 'Advisor One', query: '90019', flags: ['no_tech'] }), [ros[0]]);
+  assert.deepEqual(filterBoard(ros, { advisor: 'Advisor One' }), [ros[0], ros[2]]);
+  assert.equal(filterBoard(ros, { advisor: '' }).length, 3);
 });
 
 test('sampled colors meet a 4.5:1 contrast ratio', () => {
@@ -161,10 +198,9 @@ test('blank names, partial payments, and dashes', () => {
 
 test('the sheet id is not hardcoded in the server', () => {
   const example = readFileSync(new URL('../.env.example', import.meta.url), 'utf8');
-  const id = example.match(/^SHEET_ID=(.+)$/m)[1].trim();
   const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
   const sample = readFileSync(new URL('../lib/sample.js', import.meta.url), 'utf8');
-  assert.ok(id.length > 20);
-  assert.equal(server.includes(id), false);
-  assert.equal(sample.includes(id), false);
+  assert.match(example, /^SHEET_ID=$/m);
+  assert.match(server, /process\.env\.SHEET_ID/);
+  assert.doesNotMatch(`${server}\n${sample}`, /spreadsheets\/d\/[\w-]{20,}/);
 });

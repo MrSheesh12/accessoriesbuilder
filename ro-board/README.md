@@ -36,6 +36,13 @@ To install it on an iPhone: open the site in Safari, tap Share, then **Add to Ho
 npm test
 ```
 
+To run the optional 390px browser smoke test, install Puppeteer locally and point it at Chrome or Chromium.
+
+```bash
+npm install --no-save --no-package-lock puppeteer-core
+CHROME_PATH=/path/to/chromium node scripts/browser-check.mjs
+```
+
 ## Google Sheet access
 
 The app uses a Google Cloud service account and the Sheets API, read-only.
@@ -47,16 +54,12 @@ The app uses a Google Cloud service account and the Sheets API, read-only.
 5. Open the new service account, then **Keys → Add key → Create new key → JSON**. A key file downloads. Keep it private. Do not commit it, paste it into chat, or put it in this repo.
 6. Open the JSON file and copy the `client_email` value. It looks like `ro-board-reader@your-project.iam.gserviceaccount.com`.
 7. Open the Google Sheet. Click **Share**, paste that email, and set the role to **Viewer**. Viewer is required so this app cannot change the sheet. Send the invite.
-8. Copy the spreadsheet id from the sheet URL:
-
-   `https://docs.google.com/spreadsheets/d/1oBnxGCOHtJcC5cb9Do8pvuRS84g_5P9fjkQX9n-cMw8/edit`
-
-   That id is the repair-order spreadsheet. It is not a secret. The server reads it only from `SHEET_ID`.
+8. Set `SHEET_ID` to the spreadsheet ID between `/d/` and `/edit` in the sheet URL.
 
 The snapshot must be a tab named `RO Board` (or whatever you set as `SHEET_TAB`):
 
 - Cell A1 is `last_updated`. Cell B1 is an ISO timestamp with a timezone offset.
-- Row 2 is the column headers.
+- Row 2 is the column headers and must include `ro`.
 - Row 3 onward is one row per repair-order line.
 
 ## Deploy on Render
@@ -73,7 +76,7 @@ Confirm the service, then set the prompted environment variables. `SESSION_SECRE
 | --- | --- |
 | `APP_PASSCODE` | A long passcode you will type on the phone. |
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | The entire contents of the JSON key file. |
-| `SHEET_ID` | `1oBnxGCOHtJcC5cb9Do8pvuRS84g_5P9fjkQX9n-cMw8` |
+| `SHEET_ID` | The ID of the repair-order spreadsheet. |
 | `SHEET_TAB` | `RO Board` |
 | `DEMO_MODE` | `1` to preview fake data, or `0` once the sheet is shared. |
 
@@ -88,19 +91,25 @@ When you are ready for live orders, set `DEMO_MODE` to `0` and redeploy. An empt
 - `SHEET_TAB` (optional, default `RO Board`)
 - `APP_PASSCODE`
 - `SESSION_SECRET`
-- `DEMO_MODE` (optional; `1` serves fake sample data, ignored when `SHEET_ID` is set)
+- `DEMO_MODE` (optional, `1` serves bundled sample data even when `SHEET_ID` is set)
 - `DEMO_SNAPSHOT_AT` (optional; overrides the fake snapshot time)
 - `SHOW_GROSS` (optional; `1` includes parts and labor gross in the board. Default is off, sold totals only.)
 
-The passcode is stored in a stateless signed cookie: HttpOnly, Secure, SameSite=Lax, 30 days. Logout clears that cookie in the browser. A failed login waits about 300ms. Each client gets about five wrong guesses per minute. The bucket is the first public address that is not a Cloudflare edge (`CF-Connecting-IP`, then `True-Client-IP`, then `X-Real-IP`, then the rightmost such hop in `X-Forwarded-For`). Edge addresses in `104.16.0.0/12`, including rotating `104.28` Private Relay exits, are skipped. When every address is an edge or a private proxy, a signed `ro_login` cookie is the bucket. A failed login logs that choice, the header names that arrived, and masked address values. Raw addresses are not written. Twenty failures from any clients in 15 minutes lock every login, including a correct passcode, until that window passes. The passcode, customer names, VINs, and the service-account JSON are not written to the logs.
+The session cookie is signed, expires after 30 days, and uses `HttpOnly`, `Secure`, and `SameSite=Lax`. Changing `APP_PASSCODE` or `SESSION_SECRET` invalidates existing sessions. Logout expires the session cookie in the browser.
 
-`DEMO_MODE=1` serves fake data and can run with no passcode. Setting `APP_PASSCODE` turns the gate back on, including in demo mode. If `SHEET_ID` is set, demo mode is ignored and the process will not start unless `APP_PASSCODE`, `SESSION_SECRET`, and `GOOGLE_SERVICE_ACCOUNT_JSON` are set too. `DEMO_SNAPSHOT_AT` overrides the fake snapshot time, and only while demo mode is actually on.
+A failed login waits about 300 ms. After five failed attempts within a minute, further attempts from the same client receive `429`. The server identifies clients by a public address outside the proxy ranges or a signed login cookie. Each failed or blocked attempt logs a fixed source label, a keyed client fingerprint, and the response status. Twenty failures across all clients in 15 minutes block new logins. Existing signed-in sessions can still use the board.
 
-The phone caches the app shell so “Waking up the board…” appears during a cold start. Repair-order rows are not stored on the phone. The server keeps the last good sheet copy for 5 minutes and, if a refresh fails, shows that copy with its as-of time and a warning.
+`DEMO_MODE=1` serves fake data and can run with no passcode. Setting `APP_PASSCODE` enables the gate and requires `SESSION_SECRET` in demo mode. Live mode requires `SHEET_ID`, `APP_PASSCODE`, `SESSION_SECRET`, and `GOOGLE_SERVICE_ACCOUNT_JSON`. `DEMO_SNAPSHOT_AT` overrides the sample timestamp in demo mode.
 
-The snapshot time is cell B1. A run is stale when that time is older than the latest 7:30 AM Pacific scheduled update (Monday–Saturday; Sunday uses Saturday). Jobs may finish up to 20 minutes late; the cutoff stays 7:30.
+The phone caches the app shell so “Waking up the board…” appears during a cold start. Repair-order rows are not stored on the phone. The server refreshes the cached snapshot after five minutes. If a refresh fails or the sheet is missing the `ro` header, the board keeps showing the last good snapshot with its update time and a warning.
 
-Every bucket chip stays visible. Blank customer and vehicle show as Unknown customer and Unknown vehicle. Blank salesperson and parts status show as a dash. If an RO's lines disagree on the bucket, it is counted once in the earliest bucket.
+The snapshot time is cell B1. The board compares it to the latest 7:30 AM Pacific scheduled update each time it serves a snapshot, including cached copies. Updates run Monday through Saturday, so Sunday uses Saturday’s cutoff.
+
+Blank and unfamiliar buckets appear in **Unassigned**. If an RO has lines in multiple known buckets, it appears once in the earliest of those buckets. Search opens every stage with visible matches and reports when filters reduce the result count.
+
+Tap **My advisor** and select a name from the sheet’s advisor column. After setup, the button toggles that filter in one tap. The browser remembers the name and whether the filter is active.
+
+The header shows the snapshot’s **Updated** time. The board checks for a fresh snapshot when the app resumes, and a failed load shows a **Retry** button. RO detail puts **Call**, **Copy RO**, payment, and dates above the lines. Each line shows its parts status and ETA. The row and detail use the same total, based on the line sum when all line totals are available.
 
 ## Add to the Home Screen
 
