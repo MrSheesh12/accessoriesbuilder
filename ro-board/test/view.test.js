@@ -12,9 +12,11 @@ import {
   filterBoard,
   isPaymentCheckOld,
   isSnapshotStale,
+  createSearch,
   matchesPhone,
   matchesSearch,
   partialPaymentNote,
+  phoneMatchNote,
   roNumberTone,
 } from '../public/view.js';
 
@@ -28,33 +30,52 @@ test('each flag narrows the list, and combining flags narrows it further', () =>
     assert.ok(matched.every((ro) => ro.flags.includes(flag)));
   }
   const both = filterBoard(board.ros, { flags: ['wrong_labor_type', 'no_prices'] });
-  assert.deepEqual(both.map((ro) => ro.ro), ['930951']);
+  assert.deepEqual(both.map((ro) => ro.ro), ['900102']);
   assert.equal(filterBoard(board.ros, { flags: [] }).length, board.ros.length);
   assert.equal(flagLabel('placeholder_customer'), 'Placeholder customer (find real buyer)');
 });
 
 test('search matches RO, customer, VIN last 6, and part numbers', () => {
-  assert.deepEqual(filterBoard(board.ros, { query: '930773' }).map((ro) => ro.ro), ['930773']);
-  assert.deepEqual(filterBoard(board.ros, { query: 'morgan' }).map((ro) => ro.ro), ['930773']);
-  assert.deepEqual(filterBoard(board.ros, { query: 'A00951' }).map((ro) => ro.ro), ['930951']);
-  assert.equal(matchesSearch(board.ros.find((ro) => ro.ro === '930951'), 'FW1E87'), false);
-  assert.equal(matchesSearch(board.ros.find((ro) => ro.ro === '930773'), 'Silverado'), true);
-  assert.deepEqual(filterBoard(board.ros, { query: 'UPF-MF-220' }).map((ro) => ro.ro), ['930773']);
+  assert.deepEqual(filterBoard(board.ros, { query: '900101' }).map((ro) => ro.ro), ['900101']);
+  assert.deepEqual(filterBoard(board.ros, { query: 'morgan' }).map((ro) => ro.ro), ['900101']);
+  assert.deepEqual(filterBoard(board.ros, { query: 'A00951' }).map((ro) => ro.ro), ['900102']);
+  assert.equal(matchesSearch(board.ros.find((ro) => ro.ro === '900102'), 'FW1E87'), false);
+  assert.equal(matchesSearch(board.ros.find((ro) => ro.ro === '900101'), 'Silverado'), true);
+  assert.deepEqual(filterBoard(board.ros, { query: 'UPF-MF-220' }).map((ro) => ro.ro), ['900101']);
 });
 
 test('phone search matches the full number or the last four digits only', () => {
-  const ro = board.ros.find((item) => item.ro === '930773');
+  const ro = board.ros.find((item) => item.ro === '900101');
   assert.equal(ro.customerPhone, '5095550142');
   for (const query of ['(509) 555-0142', '5095550142', '0142']) {
-    assert.deepEqual(filterBoard(board.ros, { query }).map((item) => item.ro), ['930773']);
+    assert.deepEqual(filterBoard(board.ros, { query }).map((item) => item.ro), ['900101']);
   }
   assert.equal(matchesPhone(ro.customerPhone, '( ) -'), false);
   assert.equal(matchesPhone(ro.customerPhone, '   '), false);
   assert.equal(matchesPhone('', '0142'), false);
   assert.equal(matchesPhone(ro.customerPhone, '5550'), false);
-  const blank = board.ros.find((item) => item.ro === '931502');
+  const blank = board.ros.find((item) => item.ro === '900107');
   assert.equal(blank.customerPhone, '');
   assert.equal(matchesSearch(blank, '0142'), false);
+  assert.equal(phoneMatchNote(ro, '0142'), '📞 0142');
+  assert.equal(phoneMatchNote(ro, 'Hale'), '');
+});
+
+test('clearing a phone search does not keep the digit filter', () => {
+  const search = createSearch();
+  search.set('0142');
+  assert.ok(search.results(board.ros).some((item) => item.ro === '900101'));
+  search.clear();
+  assert.equal(search.results(board.ros).length, board.ros.length);
+  search.set('Hale');
+  const hale = search.results(board.ros);
+  assert.equal(hale.length, 2);
+  assert.ok(hale.every((item) => item.customer.includes('Hale')));
+  const both = filterBoard([
+    { ro: '120142', customer: 'Pat Ellis', vehicle: '', vin: '', partNumbers: [], customerPhone: '', flags: [] },
+    { ro: '900101', customer: 'Morgan Hale', vehicle: '', vin: '', partNumbers: [], customerPhone: '5095550142', flags: [] },
+  ], { query: '0142' });
+  assert.deepEqual(both.map((item) => item.ro), ['120142', '900101']);
 });
 
 test('each panel count matches its rows and flagged numbers are marked', () => {
@@ -64,8 +85,8 @@ test('each panel count matches its rows and flagged numbers are marked', () => {
     assert.equal(panel.count, panel.rows.length, panel.label);
     assert.equal(panel.flagged, panel.rows.filter((ro) => ro.flags.length > 0).length);
   }
-  assert.equal(roNumberTone(board.ros.find((ro) => ro.ro === '930951')), 'flagged');
-  assert.equal(roNumberTone(board.ros.find((ro) => ro.ro === '930773')), 'plain');
+  assert.equal(roNumberTone(board.ros.find((ro) => ro.ro === '900102')), 'flagged');
+  assert.equal(roNumberTone(board.ros.find((ro) => ro.ro === '900101')), 'plain');
 });
 
 test('sampled colors meet a 4.5:1 contrast ratio', () => {

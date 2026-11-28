@@ -8,7 +8,7 @@ export const SAMPLE_UPDATED = '2026-11-20T07:42:00-08:00';
 
 const LINES = [
   {
-    ro: '930773',
+    ro: '900101',
     open_date: '2026-11-16',
     promised_date: '2026-11-21',
     days_open: 4,
@@ -45,7 +45,7 @@ const LINES = [
     flags: '',
   },
   {
-    ro: '930951',
+    ro: '900102',
     open_date: '2026-11-13',
     promised_date: '2026-11-18',
     days_open: 7,
@@ -82,7 +82,7 @@ const LINES = [
     flags: 'wrong_labor_type;no_prices',
   },
   {
-    ro: '931088',
+    ro: '900103',
     open_date: '2026-11-09',
     promised_date: '2026-11-22',
     days_open: 11,
@@ -119,7 +119,7 @@ const LINES = [
     flags: 'unpaid_7d',
   },
   {
-    ro: '931088',
+    ro: '900103',
     open_date: '2026-11-09',
     promised_date: '2026-11-22',
     days_open: 11,
@@ -156,7 +156,7 @@ const LINES = [
     flags: 'unpaid_7d',
   },
   {
-    ro: '931088',
+    ro: '900103',
     open_date: '2026-11-09',
     promised_date: '2026-11-22',
     days_open: 11,
@@ -193,7 +193,7 @@ const LINES = [
     flags: '',
   },
   {
-    ro: '931140',
+    ro: '900104',
     open_date: '2026-11-11',
     promised_date: '2026-11-21',
     days_open: 9,
@@ -230,7 +230,7 @@ const LINES = [
     flags: 'customer_not_updated;photo_requested',
   },
   {
-    ro: '931301',
+    ro: '900105',
     open_date: '2026-10-30',
     promised_date: '2026-11-08',
     days_open: 21,
@@ -267,7 +267,7 @@ const LINES = [
     flags: 'zero_line',
   },
   {
-    ro: '931301',
+    ro: '900105',
     open_date: '2026-10-30',
     promised_date: '2026-11-08',
     days_open: 21,
@@ -304,7 +304,7 @@ const LINES = [
     flags: '',
   },
   {
-    ro: '931410',
+    ro: '900106',
     open_date: '2026-11-05',
     promised_date: '2026-11-19',
     days_open: 15,
@@ -313,7 +313,7 @@ const LINES = [
     customer: '',
     dms_customer_no: 'C44410',
     vehicle: '2019 Tacoma',
-    vin: '3TMCZ5AN4PM931410',
+    vin: '3TMCZ5AN4PM900106',
     advisor: 'Pat Nguyen',
     tech: 'Priya Shah',
     salesperson: '',
@@ -341,7 +341,7 @@ const LINES = [
     flags: 'placeholder_customer;return_needed',
   },
   {
-    ro: '931502',
+    ro: '900107',
     open_date: '2026-11-18',
     promised_date: '2026-11-25',
     days_open: 2,
@@ -378,7 +378,7 @@ const LINES = [
     flags: 'no_tech',
   },
   {
-    ro: '931610',
+    ro: '900108',
     open_date: '2026-11-17',
     promised_date: '2026-11-24',
     days_open: 3,
@@ -415,7 +415,7 @@ const LINES = [
     flags: '',
   },
   {
-    ro: '931610',
+    ro: '900108',
     open_date: '2026-11-17',
     promised_date: '2026-11-24',
     days_open: 3,
@@ -452,7 +452,7 @@ const LINES = [
     flags: '',
   },
   {
-    ro: '931720',
+    ro: '900109',
     open_date: '2026-11-12',
     promised_date: '2026-11-26',
     days_open: 8,
@@ -492,14 +492,14 @@ const LINES = [
 
 /** Fake 555-01xx numbers only, stored as 10 digits with no punctuation. */
 const DEMO_PHONES = {
-  930773: '5095550142',
-  930951: '5095550102',
-  931088: '5095550103',
-  931140: '5095550104',
-  931301: '5095550105',
-  931410: '5095550106',
-  931610: '5095550108',
-  931720: '5095550109',
+  900101: '5095550142',
+  900102: '5095550102',
+  900103: '5095550103',
+  900104: '5095550104',
+  900105: '5095550105',
+  900106: '5095550106',
+  900108: '5095550108',
+  900109: '5095550109',
 };
 
 export function sampleGrid(snapshotAt = '') {

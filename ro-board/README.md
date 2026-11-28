@@ -90,6 +90,7 @@ When you are ready for live orders, set `DEMO_MODE` to `0` and redeploy. An empt
 - `SESSION_SECRET`
 - `DEMO_MODE` (optional; `1` serves fake sample data, ignored when `SHEET_ID` is set)
 - `DEMO_SNAPSHOT_AT` (optional; overrides the fake snapshot time)
+- `SHOW_GROSS` (optional; `1` includes parts and labor gross in the board. Default is off, sold totals only.)
 
 The passcode is stored in a stateless signed cookie: HttpOnly, Secure, SameSite=Lax, 30 days. Logout clears that cookie in the browser. About five wrong guesses per minute are allowed for each IP. Customer names, VINs, and the service-account JSON are not written to the logs.
 

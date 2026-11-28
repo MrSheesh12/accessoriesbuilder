@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { COOKIE_MAX_AGE, COOKIE_NAME, createAuth, readCookie } from './lib/auth.js';
 import { resolveConfig } from './lib/config.js';
-import { bucketCounts, filterOptions, FLAG_LABELS, parseGrid } from './lib/parse.js';
+import { bucketCounts, filterOptions, FLAG_LABELS, parseGrid, presentRos } from './lib/parse.js';
 import { sampleGrid } from './lib/sample.js';
 import { fetchSheetGrid } from './lib/sheets.js';
 import { isSnapshotStale } from './public/view.js';
@@ -139,6 +139,8 @@ export async function loadBoard(refresh) {
   try {
     const grid = await loadGrid();
     const parsed = parseGrid(grid);
+    const showGross = /^(1|true|yes)$/i.test(String(process.env.SHOW_GROSS || '').trim());
+    const ros = presentRos(parsed.ros, showGross);
     const payload = {
       lastUpdated: parsed.lastUpdated,
       stale: isSnapshotStale(parsed.lastUpdated, now),
@@ -148,7 +150,8 @@ export async function loadBoard(refresh) {
       warnings: parsed.warnings,
       loadWarning: '',
       gate: !openGate,
-      ros: parsed.ros,
+      showGross,
+      ros,
       fetchedAt: new Date(now).toISOString(),
     };
     cache = { at: now, payload };

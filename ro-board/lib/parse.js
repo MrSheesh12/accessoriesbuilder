@@ -218,7 +218,7 @@ function parseRow(row, headerIndex) {
     stage: text('stage'),
     bucket: text('bucket'),
     customer: text('customer'),
-    customerPhone: text('customer_phone'),
+    customerPhone: parsePhone(has('customer_phone') ? read('customer_phone') : ''),
     dmsCustomerNo: text('dms_customer_no'),
     vehicle: text('vehicle'),
     vin: text('vin'),
@@ -406,6 +406,28 @@ function uniqueSorted(values) {
 
 function uniqueFlags(ros) {
   return unionLists(ros.map((ro) => ro.flags)).sort((a, b) => flagLabel(a).localeCompare(flagLabel(b)));
+}
+
+const HIDDEN_GROSS_RO = ['partsTotal', 'estGross', 'laborTotal'];
+const HIDDEN_GROSS_LINE = ['laborAmount', 'partsAmount'];
+
+/** Sold totals stay. Cost and gross stay out of the payload unless SHOW_GROSS is on. */
+export function presentRos(ros, showGross) {
+  if (showGross) return ros;
+  return ros.map((ro) => {
+    const next = { ...ro, lines: ro.lines.map((line) => {
+      const copy = { ...line };
+      for (const key of HIDDEN_GROSS_LINE) delete copy[key];
+      return copy;
+    }) };
+    for (const key of HIDDEN_GROSS_RO) delete next[key];
+    return next;
+  });
+}
+
+export function parsePhone(value) {
+  if (value == null || value === '') return '';
+  return String(value).replace(/\D/g, '');
 }
 
 export function parseText(value) {

@@ -64,7 +64,7 @@ try {
     if (!/did not match/i.test(loginError)) throw new Error(`unexpected login error: ${loginError}`);
 
     await submitPasscode(page, passcode);
-    await page.waitForSelector('#list [data-ro="930773"]');
+    await page.waitForSelector('#list [data-ro="900101"]');
     await page.waitForSelector('#stale-banner');
     const stale = await page.$eval('#stale-banner', (node) => node.textContent);
     if (!/7:30 AM PT/.test(stale)) throw new Error(`missing stale copy: ${stale}`);
@@ -85,7 +85,7 @@ try {
     }));
     if (!approval.text.includes('II · Approval & Waiting')) throw new Error(approval.text);
     if (approval.count !== approval.rows) throw new Error(`panel count ${approval.count} rows ${approval.rows}`);
-    const flagged = await page.$eval('[data-ro="930951"] .ro-num', (node) => ({
+    const flagged = await page.$eval('[data-ro="900102"] .ro-num', (node) => ({
       tone: node.className,
       text: node.textContent,
     }));
@@ -95,31 +95,31 @@ try {
     await page.click('[data-flag="wrong_labor_type"]');
     await page.waitForFunction(() => {
       const cards = [...document.querySelectorAll('#list [data-ro]')];
-      return cards.length === 1 && cards[0].dataset.ro === '930951';
+      return cards.length === 1 && cards[0].dataset.ro === '900102';
     });
     await page.click('#clear-flags');
 
     await setSearch(page, 'A00951');
-    await page.waitForFunction(() => document.querySelector('#list [data-ro]')?.dataset.ro === '930951');
+    await page.waitForFunction(() => document.querySelector('#list [data-ro]')?.dataset.ro === '900102');
     await setSearch(page, 'Morgan');
-    await page.waitForFunction(() => document.querySelector('#list [data-ro]')?.dataset.ro === '930773');
+    await page.waitForFunction(() => document.querySelector('#list [data-ro]')?.dataset.ro === '900101');
     await setSearch(page, '');
 
-    const unknown = await page.$eval('[data-ro="931410"]', (node) => node.innerText);
+    const unknown = await page.$eval('[data-ro="900106"]', (node) => node.innerText);
     if (!unknown.includes('Unknown customer')) throw new Error(unknown);
     if (!unknown.includes('⚑')) throw new Error(unknown);
-    const blankVehicle = await page.$eval('[data-ro="931502"]', (node) => node.innerText);
+    const blankVehicle = await page.$eval('[data-ro="900107"]', (node) => node.innerText);
     if (!blankVehicle.includes('Unknown vehicle')) throw new Error(blankVehicle);
-    await page.click('[data-ro="931140"] button.card');
-    await page.waitForSelector('[data-ro="931140"] [data-pay-checked]');
-    const partial = await page.$eval('[data-ro="931140"]', (node) => node.innerText);
+    await page.click('[data-ro="900104"] button.card');
+    await page.waitForSelector('[data-ro="900104"] [data-pay-checked]');
+    const partial = await page.$eval('[data-ro="900104"]', (node) => node.innerText);
     if (!partial.includes('Payment checked Nov 18')) throw new Error(partial);
-    const oldPartial = await page.$eval('[data-ro="931088"] button.card', (node) => node.click());
-    await page.waitForSelector('[data-ro="931088"] [data-pay-checked]');
-    const oldClass = await page.$eval('[data-ro="931088"] [data-pay-checked]', (node) => node.className);
+    const oldPartial = await page.$eval('[data-ro="900103"] button.card', (node) => node.click());
+    await page.waitForSelector('[data-ro="900103"] [data-pay-checked]');
+    const oldClass = await page.$eval('[data-ro="900103"] [data-pay-checked]', (node) => node.className);
     if (!oldClass.includes('old')) throw new Error(oldClass);
     void oldPartial;
-    const paid = await page.$eval('[data-ro="931301"]', (node) => ({
+    const paid = await page.$eval('[data-ro="900105"]', (node) => ({
       text: node.innerText,
       paid: Boolean(node.querySelector('.pay-sq.paid')),
     }));
@@ -138,24 +138,31 @@ try {
     await page.waitForFunction(() => !document.querySelector('#detail'));
     await page.screenshot({ path: path.join(artifacts, 'ro-board-list.png') });
 
-    await page.click('[data-ro="930773"] button.card');
+    await page.click('[data-ro="900101"] button.card');
     await page.waitForSelector('#detail');
     const detailText = await page.$eval('#detail', (node) => node.innerText);
-    for (const expected of ['UPFIT mud flaps', 'IAM', '$500.01', '$49.99', 'Est. gross', '—', '(509) 555-0142']) {
-      if (!detailText.includes(expected)) throw new Error(`930773 detail missing ${expected}`);
+    for (const expected of ['UPFIT mud flaps', 'IAM', '$550.00', '(509) 555-0142']) {
+      if (!detailText.includes(expected)) throw new Error(`900101 detail missing ${expected}`);
     }
+    if (detailText.includes('Est. gross')) throw new Error('gross is visible while SHOW_GROSS is off');
     const tel = await page.$eval('#detail a[href^="tel:"]', (node) => node.getAttribute('href'));
-    if (tel !== 'tel:5095550142') throw new Error(tel);
+    if (tel !== 'tel:+15095550142') throw new Error(tel);
     await page.click('#copy-ro');
     await page.waitForFunction(() => document.querySelector('#copy-ro')?.textContent === 'Copied');
     const copied = await page.evaluate(async () => navigator.clipboard.readText());
-    if (copied !== '930773') throw new Error(`copied ${copied}`);
+    if (copied !== '900101') throw new Error(`copied ${copied}`);
     await page.screenshot({ path: path.join(artifacts, 'ro-board-detail.png') });
-    await page.click('[data-ro="930773"] button.card');
+    await page.click('[data-ro="900101"] button.card');
+    await setSearch(page, '0142');
+    await page.waitForFunction(() => document.body.innerText.includes('📞 0142'));
+    await setSearch(page, '', 'search');
+    await page.waitForFunction(() => document.querySelectorAll('#list [data-ro]').length > 2);
+    await setSearch(page, 'Hale');
+    await page.waitForFunction(() => document.querySelectorAll('#list [data-ro]').length === 2);
     await setSearch(page, '(509) 555-0142');
     await page.waitForFunction(() => {
       const cards = [...document.querySelectorAll('#list [data-ro]')];
-      return cards.length === 1 && cards[0].dataset.ro === '930773';
+      return cards.length === 1 && cards[0].dataset.ro === '900101';
     });
     await page.screenshot({ path: path.join(artifacts, 'ro-board-search.png') });
 
@@ -183,11 +190,11 @@ try {
   if (!child.killed) child.kill('SIGTERM');
 }
 
-async function setSearch(page, value) {
-  await page.$eval('#search', (node, next) => {
+async function setSearch(page, value, eventName = 'input') {
+  await page.$eval('#search', (node, next, name) => {
     node.value = next;
-    node.dispatchEvent(new Event('input', { bubbles: true }));
-  }, value);
+    node.dispatchEvent(new Event(name, { bubbles: true }));
+  }, value, eventName);
 }
 
 async function submitPasscode(page, value) {

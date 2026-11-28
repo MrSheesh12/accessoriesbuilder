@@ -44,6 +44,8 @@ export function matchesSearch(ro, query) {
   const q = String(query || '').trim().toLowerCase();
   if (!q) return true;
   if (String(ro.ro || '').toLowerCase().includes(q)) return true;
+  const queryDigits = digitsOnly(query);
+  if (queryDigits.length === 4 && String(ro.ro || '').endsWith(queryDigits)) return true;
   if (String(ro.customer || '').toLowerCase().includes(q)) return true;
   if (String(ro.vehicle || '').toLowerCase().includes(q)) return true;
   const vin = String(ro.vin || '').replace(/\s+/g, '');
@@ -69,6 +71,36 @@ export function buildPanels(ros, buckets) {
 
 export function roNumberTone(ro) {
   return ro.flags.length > 0 ? 'flagged' : 'plain';
+}
+
+export function phoneMatchNote(ro, query) {
+  if (!matchesPhone(ro.customerPhone, query)) return '';
+  const stored = digitsOnly(ro.customerPhone);
+  return stored.length >= 4 ? `📞 ${stored.slice(-4)}` : '';
+}
+
+/**
+ * Each new value replaces the previous query. Phone digits are never kept
+ * after the box is cleared or the text changes.
+ */
+export function createSearch() {
+  let query = '';
+  return {
+    get query() {
+      return query;
+    },
+    set(value) {
+      query = String(value ?? '');
+      return query;
+    },
+    clear() {
+      query = '';
+      return query;
+    },
+    results(ros, criteria = {}) {
+      return filterBoard(ros, { ...criteria, query });
+    },
+  };
 }
 
 export function filterBoard(ros, criteria = {}) {

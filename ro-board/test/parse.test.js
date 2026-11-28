@@ -6,6 +6,8 @@ import {
   flagLabel,
   parseGrid,
   parseMoney,
+  parsePhone,
+  presentRos,
 } from '../lib/parse.js';
 import { SAMPLE_UPDATED, sampleGrid } from '../lib/sample.js';
 
@@ -138,11 +140,11 @@ test('sample board models the two source repair orders and covers every bucket',
   const tailB = vinB.vin.slice(-6);
   const diffs = [...tailA].filter((char, index) => char !== tailB[index]).length;
   assert.equal(diffs, 1);
-  const mixed = ros.find((ro) => ro.ro === '931610');
+  const mixed = ros.find((ro) => ro.ro === '900108');
   assert.equal(mixed.bucket, 'Needs pricing');
   assert.equal(mixed.lines.length, 2);
 
-  const approval = ros.find((ro) => ro.ro === '930773');
+  const approval = ros.find((ro) => ro.ro === '900101');
   assert.equal(approval.bucket, 'Approval & Waiting');
   assert.equal(approval.vehicle, 'Silverado');
   assert.equal(approval.vehicleModel, 'Silverado');
@@ -155,7 +157,7 @@ test('sample board models the two source repair orders and covers every bucket',
   assert.equal(approval.estGross, 500.01);
   assert.deepEqual(approval.flags, []);
 
-  const dispatch = ros.find((ro) => ro.ro === '930951');
+  const dispatch = ros.find((ro) => ro.ro === '900102');
   assert.equal(dispatch.bucket, 'Dispatch / In progress');
   assert.equal(dispatch.vehicle, '2022 F-150');
   assert.equal(dispatch.vehicleModel, 'F-150');
@@ -168,7 +170,7 @@ test('sample board models the two source repair orders and covers every bucket',
   assert.equal(dispatch.estGross, null);
   assert.deepEqual(dispatch.flags, ['wrong_labor_type', 'no_prices']);
 
-  const ordered = ros.find((ro) => ro.ro === '931088');
+  const ordered = ros.find((ro) => ro.ro === '900103');
   assert.equal(ordered.lines.length, 3);
   assert.equal(ordered.roTotal, null);
   assert.equal(ordered.cardTotal, 150.5);
@@ -177,18 +179,18 @@ test('sample board models the two source repair orders and covers every bucket',
   assert.equal(ordered.salesperson, '');
   assert.equal(ordered.partsStatus, null);
 
-  const paid = ros.find((ro) => ro.ro === '931301');
+  const paid = ros.find((ro) => ro.ro === '900105');
   assert.equal(paid.paymentStatus, 'Paid');
   assert.equal(paid.cardTotal, 0);
   assert.equal(paid.lines[0].lineTotal, 0);
   assert.equal(paid.lines[1].lineTotal, null);
 
-  const placeholder = ros.find((ro) => ro.ro === '931410');
+  const placeholder = ros.find((ro) => ro.ro === '900106');
   assert.equal(placeholder.customer, '');
   assert.ok(placeholder.flags.includes('placeholder_customer'));
   assert.equal(flagLabel('placeholder_customer'), 'Placeholder customer (find real buyer)');
 
-  const blankVehicle = ros.find((ro) => ro.ro === '931502');
+  const blankVehicle = ros.find((ro) => ro.ro === '900107');
   assert.equal(blankVehicle.vehicle, '');
   assert.equal(blankVehicle.salesperson, '');
   assert.equal(blankVehicle.partsStatus, null);
@@ -197,6 +199,27 @@ test('sample board models the two source repair orders and covers every bucket',
   for (const name of names) {
     assert.equal(/\b(landon|sheesh)\b/i.test(name), false);
   }
+});
+
+test('customer_phone is digits only and is not a required column', () => {
+  assert.equal(parsePhone(5095550142), '5095550142');
+  assert.equal(parsePhone('(509) 555-0142'), '5095550142');
+  assert.equal(parsePhone(''), '');
+  const parsed = parseGrid([
+    ['last_updated', '2026-11-20T07:42:00-08:00'],
+    ['ro', 'customer', 'customer_phone'],
+    ['900101', 'Morgan Hale', 5095550142],
+    ['900102', 'Casey Nguyen', ''],
+  ]);
+  assert.equal(parsed.ros[0].customerPhone, '5095550142');
+  assert.equal(parsed.ros[1].customerPhone, '');
+  assert.equal(parsed.warnings.some((warning) => warning.includes('customer_phone')), false);
+  const hidden = presentRos(parsed.ros, false);
+  const encoded = JSON.stringify(hidden);
+  for (const key of ['partsTotal', 'estGross', 'laborTotal', 'laborAmount', 'partsAmount']) {
+    assert.equal(encoded.includes(`"${key}"`), false, key);
+  }
+  assert.equal(JSON.stringify(presentRos(parsed.ros, true)).includes('"estGross"'), true);
 });
 
 test('a 3-line repair order is one card and a bad row does not crash', () => {

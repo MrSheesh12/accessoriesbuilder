@@ -7,6 +7,7 @@ process.env.SESSION_SECRET = 'test-secret-test-secret';
 process.env.SHEET_TAB = '';
 delete process.env.SHEET_ID;
 delete process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
+delete process.env.SHOW_GROSS;
 
 const { createServer } = await import(`../server.js?case=server`);
 
@@ -51,8 +52,13 @@ test('health, passcode, and cached board stay private', async (t) => {
   const board = await first.json();
   assert.equal(board.fromCache, false);
   assert.equal(board.stale, true);
-  assert.equal(board.ros.find((ro) => ro.ro === '930773').tech, 'Randy');
-  assert.equal(board.ros.find((ro) => ro.ro === '930951').roTotal, null);
+  assert.equal(board.ros.find((ro) => ro.ro === '900101').tech, 'Randy');
+  const encoded = JSON.stringify(board);
+  for (const key of ['partsTotal', 'estGross', 'laborTotal', 'laborAmount', 'partsAmount']) {
+    assert.equal(encoded.includes(`"${key}"`), false, key);
+  }
+  assert.equal(board.showGross, false);
+  assert.equal(board.ros.find((ro) => ro.ro === '900102').roTotal, null);
 
   const second = await fetch(`${base}/api/board`, { headers: { cookie } });
   assert.equal((await second.json()).fromCache, true);

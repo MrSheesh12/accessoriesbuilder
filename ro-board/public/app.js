@@ -1,5 +1,6 @@
 import {
   buildPanels,
+  createSearch,
   digitsOnly,
   displayCustomer,
   displayDash,
@@ -7,8 +8,11 @@ import {
   emptyMessage,
   filterBoard,
   partialPaymentNote,
+  phoneMatchNote,
   roNumberTone,
 } from '/view.js';
+
+const searchState = createSearch();
 
 const KNOWN_BUCKETS = new Set([
   'Needs pricing',
@@ -235,15 +239,17 @@ function renderBoard() {
     autocomplete: 'off',
     value: state.query,
   });
-  search.addEventListener('input', () => {
-    state.query = search.value;
+  const commitQuery = () => {
+    state.query = searchState.set(search.value);
     updateList();
-  });
+  };
+  search.addEventListener('input', commitQuery);
+  search.addEventListener('search', commitQuery);
+  search.addEventListener('change', commitQuery);
   const go = el('button', { class: 'search-go', type: 'submit', 'aria-label': 'Search' }, ['Search']);
   searchForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    state.query = search.value;
-    updateList();
+    commitQuery();
   });
   searchForm.append(search, go);
   const banners = el('div', { class: 'banners' });
@@ -366,12 +372,13 @@ function renderCard(ro, rowIndex) {
   ].filter(Boolean).join(', '));
   const number = el('span', { class: `ro-num ${tone}` }, [ro.ro]);
   if (tone === 'flagged') number.append(el('span', { class: 'flag-mark', 'aria-hidden': 'true' }, ['⚑']));
-  const labor = `L ${formatMoney(ro.laborTotal)} · P ${formatMoney(ro.partsTotal)}`;
+  const phoneNote = phoneMatchNote(ro, state.query);
+  const meta = phoneNote ? `${vehicle} · ${phoneNote}` : vehicle;
   button.append(
     el('span', { class: ro.paymentStatus === 'Paid' ? 'pay-sq paid' : 'pay-sq', 'aria-hidden': 'true' }),
     el('span', { class: 'line1' }, [number, el('span', { class: 'cust' }, [customer])]),
     el('span', { class: 'days' }, [formatDaysShort(ro.daysOpen)]),
-    el('span', { class: 'meta' }, [`${vehicle} · ${labor}`]),
+    el('span', { class: 'meta' }, [meta]),
     el('span', { class: 'money' }, [formatMoney(ro.cardTotal)]),
   );
   button.addEventListener('click', () => {
@@ -385,15 +392,16 @@ function renderCard(ro, rowIndex) {
 
 function renderTotals(ros) {
   const roMoney = summarize(ros, 'cardTotal');
-  const parts = summarize(ros, 'partsTotal');
-  const gross = summarize(ros, 'estGross');
+  const cells = [
+    totalCell(String(ros.length), 'ROs', 0),
+    totalCell(roMoney.text, 'RO total', roMoney.unknown),
+  ];
+  if (state.board.showGross) {
+    cells.push(totalCell(summarize(ros, 'partsTotal').text, 'Parts', summarize(ros, 'partsTotal').unknown));
+    cells.push(totalCell(summarize(ros, 'estGross').text, 'Est. gross', summarize(ros, 'estGross').unknown));
+  }
   return el('footer', { class: 'totals' }, [
-    el('div', { class: 'totals-inner' }, [
-      totalCell(String(ros.length), 'ROs', 0),
-      totalCell(roMoney.text, 'RO total', roMoney.unknown),
-      totalCell(parts.text, 'Parts', parts.unknown),
-      totalCell(gross.text, 'Est. gross', gross.unknown),
-    ]),
+    el('div', { class: 'totals-inner' }, cells),
   ]);
 }
 
@@ -438,7 +446,9 @@ function renderLines(ro) {
       el('strong', {}, [line.title || '—']),
       el('div', {}, [line.laborType || '—']),
       el('div', { class: 'line-money' }, [
-        `Labor ${formatMoney(line.laborAmount)} · Parts ${formatMoney(line.partsAmount)} · Total ${formatMoney(line.lineTotal)}`,
+        state.board.showGross
+          ? `Labor ${formatMoney(line.laborAmount)} · Parts ${formatMoney(line.partsAmount)} · Total ${formatMoney(line.lineTotal)}`
+          : formatMoney(line.lineTotal),
       ]),
     ]));
   }
@@ -446,6 +456,11 @@ function renderLines(ro) {
 }
 
 function renderMoneyTotals(ro) {
+  if (!state.board.showGross) {
+    return el('div', { class: 'totals-grid' }, [
+      stat('RO total', formatMoney(ro.roTotal)),
+    ]);
+  }
   return el('div', { class: 'totals-grid' }, [
     stat('Parts', formatMoney(ro.partsTotal)),
     stat('Labor', formatMoney(ro.laborTotal)),
@@ -588,7 +603,7 @@ async function logout() {
   state.board = null;
   state.selected = null;
   state.expanded = '';
-  state.query = '';
+  state.query = searchState.clear();
   state.bucket = '';
   state.techs.clear();
   state.sales.clear();
@@ -631,10 +646,9 @@ async function copyRo(ro, button) {
 }
 
 function visibleRos() {
-  return filterBoard(state.board.ros, {
+  return searchState.results(state.board.ros, {
     bucket: state.bucket,
     flags: [...state.flags],
-    query: state.query,
     techs: [...state.techs],
     sales: [...state.sales],
     models: [...state.models],
@@ -728,8 +742,7 @@ function renderPhone(ro) {
   if (digits.length !== 10) return null;
   const pretty = `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
   return el('p', { class: 'phone' }, [
-    'Phone ',
-    el('a', { href: `tel:${digits}` }, [pretty]),
+    el('a', { href: `tel:+1${digits}` }, [pretty]),
   ]);
 }
 
