@@ -106,21 +106,45 @@ function safeEqual(left, right) {
 }
 
 /**
- * Render's public traffic comes through Cloudflare. CF-Connecting-IP is the
- * visitor address Cloudflare sets (a client-supplied copy is rejected).
- * X-Forwarded-For is a chain whose left side the caller controls and whose
- * proxy hops can change, so only the last hop is used, and only when the
- * Cloudflare headers are absent. With no forwarded header, use the socket.
+ * Render's public edge is Cloudflare. CF-Connecting-IP is one client address
+ * (Cloudflare rejects a client-supplied copy). Use its first address so a
+ * later appended hop cannot move the bucket. True-Client-IP is the same kind
+ * of header. X-Forwarded-For keeps a caller-chosen left side and a rotating
+ * edge on the right, so the fallback is the hop just before that edge.
+ * With no forwarded header, use the socket.
  */
-export function clientAddress(headers = {}, socketAddress = '') {
-  const cloudflare = headerText(headers, 'cf-connecting-ip') || headerText(headers, 'true-client-ip');
-  if (cloudflare) return clip(lastHop(cloudflare));
-  const forwarded = headerText(headers, 'x-forwarded-for');
-  if (forwarded) {
-    const last = lastHop(forwarded);
-    if (last) return clip(last);
+export function clientIdentity(headers = {}, socketAddress = '') {
+  const cloudflare = firstAddress(headerText(headers, 'cf-connecting-ip'));
+  if (cloudflare) return { source: 'cf-connecting-ip', address: clip(cloudflare) };
+  const truth = firstAddress(headerText(headers, 'true-client-ip'));
+  if (truth) return { source: 'true-client-ip', address: clip(truth) };
+  const forwarded = addresses(headerText(headers, 'x-forwarded-for'));
+  if (forwarded.length >= 2) {
+    return { source: 'x-forwarded-for', address: clip(forwarded[forwarded.length - 2]) };
   }
-  return clip(socketAddress) || 'unknown';
+  if (forwarded.length === 1) {
+    return { source: 'x-forwarded-for', address: clip(forwarded[0]) };
+  }
+  const socket = clip(socketAddress);
+  return { source: 'socket', address: socket || 'unknown' };
+}
+
+export function clientAddress(headers = {}, socketAddress = '') {
+  return clientIdentity(headers, socketAddress).address;
+}
+
+/** First two octets (or IPv6 groups) plus a short hash. Never the full address. */
+export function maskAddress(address) {
+  const value = String(address || '');
+  const hash = crypto.createHash('sha256').update(value).digest('hex').slice(0, 8);
+  const v4 = value.match(/^(\d{1,3})\.(\d{1,3})\./);
+  if (v4) return `${v4[1]}.${v4[2]}…${hash}`;
+  if (value.includes(':')) {
+    const groups = value.split(':').filter((part) => part.length > 0);
+    const prefix = groups.slice(0, 2).join(':') || 'v6';
+    return `${prefix}…${hash}`;
+  }
+  return `ip…${hash}`;
 }
 
 function headerText(headers, name) {
@@ -130,9 +154,12 @@ function headerText(headers, name) {
   return String(value);
 }
 
-function lastHop(value) {
-  const parts = String(value).split(',').map((part) => part.trim()).filter(Boolean);
-  return parts[parts.length - 1] || '';
+function addresses(value) {
+  return String(value || '').split(',').map((part) => part.trim()).filter(Boolean);
+}
+
+function firstAddress(value) {
+  return addresses(value)[0] || '';
 }
 
 function clip(value) {

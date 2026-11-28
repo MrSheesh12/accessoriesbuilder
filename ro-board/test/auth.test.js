@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { clientAddress, createAuth } from '../lib/auth.js';
+import { clientAddress, createAuth, maskAddress } from '../lib/auth.js';
 import { normalizeSheetId, sheetRange } from '../lib/sheets.js';
 
 test('session cookie lasts until it expires and rejects tampering', () => {
@@ -59,20 +59,29 @@ test('symbols survive a timing-safe UTF-8 compare and a failed login waits', asy
   assert.equal(decomposed.ok, false);
 });
 
-test('the client key ignores a spoofed left-hand forwarded hop', () => {
-  assert.equal(
-    clientAddress({ 'x-forwarded-for': '198.51.100.9, 10.0.0.8' }, '127.0.0.1'),
-    '10.0.0.8',
-  );
+test('the client key prefers CF-Connecting-IP and ignores a rotating edge hop', () => {
+  const plain = clientAddress({
+    'x-forwarded-for': '203.0.113.61, 198.51.100.10, 104.23.160.178',
+  }, '10.0.0.4');
+  const rotatedEdge = clientAddress({
+    'x-forwarded-for': '1.2.3.4, 198.51.100.10, 104.23.200.9',
+  }, '10.9.9.9');
+  assert.equal(plain, '198.51.100.10');
+  assert.equal(rotatedEdge, plain);
   assert.equal(
     clientAddress({
-      'cf-connecting-ip': '203.0.113.50',
-      'x-forwarded-for': '198.51.100.9, 10.9.9.9',
+      'cf-connecting-ip': '203.0.113.50, 10.9.9.9',
+      'x-forwarded-for': '198.51.100.9, 104.23.1.1',
     }),
     '203.0.113.50',
   );
   assert.equal(clientAddress({ 'true-client-ip': '198.51.100.20' }), '198.51.100.20');
+  assert.equal(clientAddress({ 'x-forwarded-for': '203.0.113.7' }), '203.0.113.7');
   assert.equal(clientAddress({}, '::ffff:127.0.0.1'), '::ffff:127.0.0.1');
+  const masked = maskAddress('203.0.113.50');
+  assert.match(masked, /^203\.0…[0-9a-f]{8}$/);
+  assert.equal(masked.includes('113'), false);
+  assert.equal(masked.includes('203.0.113.50'), false);
 });
 
 test('rotating client keys still trip the global failure cap', async () => {

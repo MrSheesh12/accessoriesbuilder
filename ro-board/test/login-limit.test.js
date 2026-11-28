@@ -59,4 +59,8 @@ test('a spoofed X-Forwarded-For chain still hits 429, and the passcode is not lo
   const rendered = logs.join('\n');
   assert.equal(rendered.includes('p@ss!word'), false);
   assert.equal(rendered.includes('nope!'), false);
+  assert.match(rendered, /source=cf-connecting-ip/);
+  assert.match(rendered, /key=203\.0…[0-9a-f]{8}/);
+  assert.equal(rendered.includes('203.0.113.50'), false);
+  assert.equal(rendered.includes('198.51.100'), false);
 });

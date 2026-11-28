@@ -2,7 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { COOKIE_MAX_AGE, COOKIE_NAME, clientAddress, createAuth, readCookie } from './lib/auth.js';
+import { COOKIE_MAX_AGE, COOKIE_NAME, clientIdentity, createAuth, maskAddress, readCookie } from './lib/auth.js';
 import { resolveConfig } from './lib/config.js';
 import { bucketCounts, filterOptions, FLAG_LABELS, parseGrid, presentRos } from './lib/parse.js';
 import { sampleGrid } from './lib/sample.js';
@@ -106,7 +106,11 @@ async function login(req, res) {
   if (!body || typeof body.passcode !== 'string') {
     return sendJson(res, 400, { error: 'bad_request' });
   }
-  const result = await auth.checkPasscode(body.passcode, clientKey(req));
+  const identity = clientKey(req);
+  const result = await auth.checkPasscode(body.passcode, identity.address);
+  if (!result.ok && !result.misconfigured) {
+    console.info(`login failed source=${identity.source} key=${maskAddress(identity.address)}`);
+  }
   if (result.misconfigured) return sendJson(res, 503, { error: 'not_configured' });
   if (result.limited) {
     res.setHeader('Retry-After', String(result.retryAfter || 60));
@@ -191,7 +195,7 @@ function authed(req) {
 }
 
 function clientKey(req) {
-  return clientAddress(req.headers, req.socket?.remoteAddress || '');
+  return clientIdentity(req.headers, req.socket?.remoteAddress || '');
 }
 
 function failDelayMs() {

@@ -19,12 +19,16 @@ function login(base, passcode, headers = {}) {
   });
 }
 
-test('rotating X-Forwarded-For hops hit the global cap', async (t) => {
+test('rotating X-Forwarded-For hops hit the global cap and an open session still loads', async (t) => {
   const server = createServer();
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   const base = `http://127.0.0.1:${port}`;
   t.after(() => new Promise((resolve) => server.close(resolve)));
+
+  const opened = await login(base, 'p@ss!word', { 'cf-connecting-ip': '203.0.113.10' });
+  assert.equal(opened.status, 200);
+  const cookie = opened.headers.getSetCookie()[0].split(';')[0];
 
   for (let attempt = 0; attempt < 20; attempt += 1) {
     const response = await login(base, 'nope!', {
@@ -40,4 +44,7 @@ test('rotating X-Forwarded-For hops hit the global cap', async (t) => {
   });
   assert.equal(locked.status, 429);
   assert.deepEqual(await locked.json(), { error: 'rate_limited' });
+  const board = await fetch(`${base}/api/board`, { headers: { cookie } });
+  assert.equal(board.status, 200);
+  assert.equal((await board.json()).ros.length > 0, true);
 });
