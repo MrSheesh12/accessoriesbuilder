@@ -105,28 +105,141 @@ function safeEqual(left, right) {
   return crypto.timingSafeEqual(a, b);
 }
 
+const ADDRESS_HEADERS = ['cf-connecting-ip', 'true-client-ip', 'x-real-ip', 'x-forwarded-for'];
+
+// Cloudflare's published edges, plus 104.16.0.0/12. That allocation contains
+// 104.28.0.0/16, which is WARP and iCloud Private Relay egress and is not in
+// the published proxy list. Those addresses change per connection.
+const CLOUDFLARE_V4 = [
+  ['173.245.48.0', 20],
+  ['103.21.244.0', 22],
+  ['103.22.200.0', 22],
+  ['103.31.4.0', 22],
+  ['141.101.64.0', 18],
+  ['108.162.192.0', 18],
+  ['190.93.240.0', 20],
+  ['188.114.96.0', 20],
+  ['197.234.240.0', 22],
+  ['198.41.128.0', 17],
+  ['162.158.0.0', 15],
+  ['104.16.0.0', 12],
+  ['172.64.0.0', 13],
+  ['131.0.72.0', 22],
+];
+
 /**
- * Render's public edge is Cloudflare. CF-Connecting-IP is one client address
- * (Cloudflare rejects a client-supplied copy). Use its first address so a
- * later appended hop cannot move the bucket. True-Client-IP is the same kind
- * of header. X-Forwarded-For keeps a caller-chosen left side and a rotating
- * edge on the right, so the fallback is the hop just before that edge.
- * With no forwarded header, use the socket.
+ * Prefer a public client address that is not a Cloudflare edge. On Render,
+ * CF-Connecting-IP is often a rotating 104.28 edge, and every X-Forwarded-For
+ * hop beside the visitor can change with the proxy instance. When no stable
+ * address is present, a signed login cookie is the bucket.
  */
-export function clientIdentity(headers = {}, socketAddress = '') {
-  const cloudflare = firstAddress(headerText(headers, 'cf-connecting-ip'));
-  if (cloudflare) return { source: 'cf-connecting-ip', address: clip(cloudflare) };
-  const truth = firstAddress(headerText(headers, 'true-client-ip'));
-  if (truth) return { source: 'true-client-ip', address: clip(truth) };
-  const forwarded = addresses(headerText(headers, 'x-forwarded-for'));
-  if (forwarded.length >= 2) {
-    return { source: 'x-forwarded-for', address: clip(forwarded[forwarded.length - 2]) };
-  }
-  if (forwarded.length === 1) {
-    return { source: 'x-forwarded-for', address: clip(forwarded[0]) };
+export function clientIdentity(headers = {}, socketAddress = '', options = {}) {
+  const ip = pickClientIp(headers, socketAddress);
+  if (ip) return { ...ip, cookieToSet: '' };
+  const secret = options.secret || '';
+  const issued = secret ? readValidLoginId(secret, headers.cookie) : '';
+  if (issued) return { source: 'login-cookie', address: issued, cookieToSet: '' };
+  if (secret) {
+    const minted = mintLoginId(secret);
+    return { source: 'login-cookie', address: minted.id, cookieToSet: minted.token };
   }
   const socket = clip(socketAddress);
-  return { source: 'socket', address: socket || 'unknown' };
+  return { source: 'socket', address: socket || 'unknown', cookieToSet: '' };
+}
+
+function pickClientIp(headers, socketAddress) {
+  const direct = [
+    ['cf-connecting-ip', firstAddress(headerText(headers, 'cf-connecting-ip'))],
+    ['true-client-ip', firstAddress(headerText(headers, 'true-client-ip'))],
+    ['x-real-ip', firstAddress(headerText(headers, 'x-real-ip'))],
+  ];
+  for (const [source, address] of direct) {
+    if (isStableClient(address)) return { source, address: clip(address) };
+  }
+  const forwarded = addresses(headerText(headers, 'x-forwarded-for'));
+  for (let index = forwarded.length - 1; index >= 0; index -= 1) {
+    if (isStableClient(forwarded[index])) {
+      return { source: 'x-forwarded-for', address: clip(forwarded[index]) };
+    }
+  }
+  if (isStableClient(socketAddress)) return { source: 'socket', address: clip(socketAddress) };
+  return null;
+}
+
+export function loginFailureLine(headers = {}, identity = {}) {
+  const names = Object.keys(headers).map((name) => String(name).toLowerCase()).sort().join(',');
+  const seen = ADDRESS_HEADERS.map((name) => {
+    const values = addresses(headerText(headers, name));
+    if (values.length === 0) return `${name}=-`;
+    return `${name}=${values.map((value) => maskAddress(value)).join('+')}`;
+  }).join(' ');
+  return `ro-board login failed source=${identity.source} key=${maskAddress(identity.address)} names=${names} ${seen}`;
+}
+
+function mintLoginId(secret) {
+  const id = crypto.randomBytes(16).toString('hex');
+  return { id, token: `${id}.${loginMac(secret, id)}` };
+}
+
+function readValidLoginId(secret, cookieHeader) {
+  const token = readCookie(cookieHeader, 'ro_login');
+  const dot = token.indexOf('.');
+  if (dot <= 0) return '';
+  const id = token.slice(0, dot);
+  const mac = token.slice(dot + 1);
+  if (!/^[0-9a-f]{32}$/.test(id)) return '';
+  const expected = loginMac(secret, id);
+  const left = Buffer.from(mac);
+  const right = Buffer.from(expected);
+  if (left.length !== right.length || !crypto.timingSafeEqual(left, right)) return '';
+  return id;
+}
+
+function loginMac(secret, id) {
+  return crypto.createHmac('sha256', secret).update(id).digest('base64url');
+}
+
+function isStableClient(value) {
+  const address = String(value || '').trim();
+  if (!address || isPrivate(address) || isCloudflare(address)) return false;
+  return ipv4Parts(address) !== null || address.includes(':');
+}
+
+function isCloudflare(address) {
+  const parts = ipv4Parts(address);
+  if (!parts) return false;
+  return CLOUDFLARE_V4.some(([base, bits]) => inCidr(parts, ipv4Parts(base), bits));
+}
+
+function isPrivate(address) {
+  const parts = ipv4Parts(address);
+  if (!parts) {
+    const lower = String(address || '').toLowerCase();
+    return lower === '::1' || lower.startsWith('fc') || lower.startsWith('fd') || lower.startsWith('fe80:');
+  }
+  const [a, b] = parts;
+  if (a === 10 || a === 127 || a === 0) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  return false;
+}
+
+function inCidr(parts, base, bits) {
+  if (!parts || !base) return false;
+  const address = ((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>> 0;
+  const network = ((base[0] << 24) | (base[1] << 16) | (base[2] << 8) | base[3]) >>> 0;
+  const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
+  return (address & mask) === (network & mask);
+}
+
+function ipv4Parts(value) {
+  const match = String(value || '').trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!match) return null;
+  const parts = match.slice(1).map(Number);
+  if (parts.some((part) => part > 255)) return null;
+  return parts;
 }
 
 export function clientAddress(headers = {}, socketAddress = '') {

@@ -2,7 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { COOKIE_MAX_AGE, COOKIE_NAME, clientIdentity, createAuth, maskAddress, readCookie } from './lib/auth.js';
+import { COOKIE_MAX_AGE, COOKIE_NAME, clientIdentity, createAuth, loginFailureLine, readCookie } from './lib/auth.js';
 import { resolveConfig } from './lib/config.js';
 import { bucketCounts, filterOptions, FLAG_LABELS, parseGrid, presentRos } from './lib/parse.js';
 import { sampleGrid } from './lib/sample.js';
@@ -109,7 +109,8 @@ async function login(req, res) {
   const identity = clientKey(req);
   const result = await auth.checkPasscode(body.passcode, identity.address);
   if (!result.ok && !result.misconfigured) {
-    console.info(`login failed source=${identity.source} key=${maskAddress(identity.address)}`);
+    if (identity.cookieToSet) res.setHeader('Set-Cookie', loginCookie(identity.cookieToSet));
+    console.log(loginFailureLine(req.headers, identity));
   }
   if (result.misconfigured) return sendJson(res, 503, { error: 'not_configured' });
   if (result.limited) {
@@ -195,7 +196,18 @@ function authed(req) {
 }
 
 function clientKey(req) {
-  return clientIdentity(req.headers, req.socket?.remoteAddress || '');
+  return clientIdentity(req.headers, req.socket?.remoteAddress || '', { secret: activeConfig.secret });
+}
+
+function loginCookie(token) {
+  return [
+    `ro_login=${token}`,
+    'HttpOnly',
+    'Secure',
+    'SameSite=Lax',
+    'Path=/',
+    'Max-Age=900',
+  ].join('; ');
 }
 
 function failDelayMs() {

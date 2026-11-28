@@ -44,7 +44,9 @@ test('health, passcode, and cached board stay private', async (t) => {
   assert.match(setCookie, /HttpOnly/i);
   assert.match(setCookie, /Max-Age=2592000/);
   assert.match(setCookie, /Secure/i);
-  assert.equal(wrong.headers.getSetCookie().length, 0);
+  const wrongCookies = wrong.headers.getSetCookie();
+  assert.equal(wrongCookies.some((value) => value.startsWith('ro_session=')), false);
+  assert.equal(wrongCookies.some((value) => value.startsWith('ro_login=')), true);
   const cookie = setCookie.split(';')[0];
 
   const first = await fetch(`${base}/api/board`, { headers: { cookie } });

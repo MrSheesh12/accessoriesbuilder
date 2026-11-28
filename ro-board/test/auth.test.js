@@ -76,6 +76,10 @@ test('the client key prefers CF-Connecting-IP and ignores a rotating edge hop', 
     '203.0.113.50',
   );
   assert.equal(clientAddress({ 'true-client-ip': '198.51.100.20' }), '198.51.100.20');
+  assert.equal(clientAddress({
+    'cf-connecting-ip': '104.28.4.20',
+    'x-forwarded-for': '203.0.113.50, 10.1.0.1, 104.28.9.9',
+  }), '203.0.113.50');
   assert.equal(clientAddress({ 'x-forwarded-for': '203.0.113.7' }), '203.0.113.7');
   assert.equal(clientAddress({}, '::ffff:127.0.0.1'), '::ffff:127.0.0.1');
   const masked = maskAddress('203.0.113.50');
