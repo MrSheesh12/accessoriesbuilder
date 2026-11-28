@@ -5,6 +5,8 @@ process.env.DEMO_MODE = '1';
 process.env.APP_PASSCODE = 'test-pass';
 process.env.SESSION_SECRET = 'test-secret-test-secret';
 process.env.SHEET_TAB = '';
+delete process.env.SHEET_ID;
+delete process.env.GOOGLE_SERVICE_ACCOUNT_JSON;
 
 const { createServer } = await import(`../server.js?case=server`);
 
@@ -45,6 +47,7 @@ test('health, passcode, and cached board stay private', async (t) => {
 
   const first = await fetch(`${base}/api/board`, { headers: { cookie } });
   assert.equal(first.status, 200);
+  assert.match(first.headers.get('cache-control'), /private, no-store/);
   const board = await first.json();
   assert.equal(board.fromCache, false);
   assert.equal(board.stale, true);
@@ -70,6 +73,27 @@ test('health, passcode, and cached board stay private', async (t) => {
   const logout = await fetch(`${base}/api/logout`, { method: 'POST', headers: { cookie } });
   assert.equal(logout.status, 200);
   assert.match(logout.headers.getSetCookie()[0], /Max-Age=0/);
-  const after = await fetch(`${base}/api/board`, { headers: { cookie } });
-  assert.equal(after.status, 401);
+  const replay = await fetch(`${base}/api/board`, { headers: { cookie } });
+  assert.equal(replay.status, 200);
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const guess = await fetch(`${base}/api/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.8, 10.0.0.1' },
+      body: JSON.stringify({ passcode: 'nope' }),
+    });
+    assert.equal(guess.status, 401);
+  }
+  const blocked = await fetch(`${base}/api/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.8, 10.0.0.1' },
+    body: JSON.stringify({ passcode: 'nope' }),
+  });
+  assert.equal(blocked.status, 429);
+  const otherIp = await fetch(`${base}/api/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.7' },
+    body: JSON.stringify({ passcode: 'nope' }),
+  });
+  assert.equal(otherIp.status, 401);
 });

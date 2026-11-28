@@ -280,7 +280,7 @@ function buildRo(rows) {
 
   const laborTotal = sumMoney(lines.map((line) => line.laborAmount));
   const partsTotal = sumMoney(lines.map((line) => line.partsAmount));
-  const bucket = firstText(rows, 'bucket');
+  const bucket = earliestBucket(rows);
 
   return {
     ro: rows[0].ro,
@@ -329,6 +329,19 @@ function compareLines(a, b) {
   const bOk = b.lineNo !== '' && Number.isFinite(bNum);
   if (aOk && bOk && aNum !== bNum) return aNum - bNum;
   return String(a.lineNo).localeCompare(String(b.lineNo), undefined, { numeric: true });
+}
+
+function earliestBucket(rows) {
+  let best = '';
+  let bestIndex = Number.POSITIVE_INFINITY;
+  for (const row of rows) {
+    const index = BUCKETS.indexOf(row.bucket);
+    if (index !== -1 && index < bestIndex) {
+      best = row.bucket;
+      bestIndex = index;
+    }
+  }
+  return best || firstText(rows, 'bucket');
 }
 
 function firstText(rows, key) {

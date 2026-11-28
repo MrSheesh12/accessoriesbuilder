@@ -42,7 +42,6 @@ const state = {
   flags: new Set(),
   selected: null,
   expanded: '',
-  showingCache: false,
   filtersOpen: false,
   loginError: '',
   loadError: '',
@@ -54,16 +53,10 @@ const app = document.querySelector('#app');
 boot();
 
 async function boot() {
-  const cached = await readCachedBoard();
-  if (cached?.ros) {
-    state.board = cached;
-    state.showingCache = true;
-    render();
-  }
-  await loadBoard(false);
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
+  await loadBoard(false);
 }
 
 async function loadBoard(refresh) {
@@ -77,8 +70,7 @@ async function loadBoard(refresh) {
     if (response.status === 401) {
       state.board = null;
       state.selected = null;
-      state.showingCache = false;
-      await clearCachedBoard();
+      state.expanded = '';
       renderLogin();
       return;
     }
@@ -86,22 +78,20 @@ async function loadBoard(refresh) {
       state.loadError = state.board
         ? 'Could not refresh. Showing the last copy.'
         : 'The board could not be loaded.';
-      if (!state.board) renderMessage(state.loadError);
+      if (!state.board) renderOffline();
       else render();
       return;
     }
     state.board = await response.json();
-    state.showingCache = false;
     if (state.expanded && !state.board.ros.some((ro) => ro.ro === state.expanded)) {
       state.expanded = '';
     }
-    await rememberBoard(state.board);
     render();
   } catch {
     state.loadError = state.board
       ? 'Could not refresh. Showing the last copy.'
       : 'Could not reach the board.';
-    if (!state.board) renderMessage(state.loadError);
+    if (!state.board) renderOffline();
     else render();
   } finally {
     state.busy = false;
@@ -186,6 +176,15 @@ function renderMessage(message) {
   app.replaceChildren(el('p', { class: 'boot' }, [message]));
 }
 
+function renderOffline() {
+  document.title = 'RO Board';
+  app.replaceChildren(el('div', { class: 'loading-screen', id: 'offline' }, [
+    el('p', { class: 'loading-mark' }, ['RO Board']),
+    el('p', {}, ['Waking up the board…']),
+    el('p', {}, [state.loadError || 'You appear to be offline.']),
+  ]));
+}
+
 function renderBoard() {
   document.title = 'RO Board';
   const board = state.board;
@@ -194,26 +193,26 @@ function renderBoard() {
   const refresh = el('button', { id: 'refresh', class: 'ghost', type: 'button' }, [state.busy ? 'Refreshing…' : 'Refresh']);
   refresh.disabled = state.busy;
   refresh.addEventListener('click', () => loadBoard(true));
-  const signOut = el('button', { id: 'logout', class: 'ghost', type: 'button' }, ['Logout']);
-  signOut.addEventListener('click', () => { logout(); });
+  const signOut = board.gate === false
+    ? null
+    : el('button', { id: 'logout', class: 'ghost', type: 'button' }, ['Logout']);
+  if (signOut) signOut.addEventListener('click', () => { logout(); });
   const filters = el('button', { id: 'open-filters', class: 'ghost', type: 'button' }, [filterLabel()]);
   filters.addEventListener('click', openFilters);
   header.append(
     el('div', { class: 'title-row' }, [
       el('h1', {}, ['RO Board']),
-      el('div', { class: 'title-actions' }, [filters, signOut, refresh]),
+      el('div', { class: 'title-actions' }, [filters, signOut, refresh].filter(Boolean)),
     ]),
     el('p', { id: 'updated', class: 'updated' }, [formatUpdated(board.lastUpdated)]),
   );
-  if (state.showingCache) {
-    header.append(el('p', { id: 'cache-banner', class: 'cache-banner', role: 'status' }, [
-      'Showing cached data, refreshing…',
-    ]));
-  }
   if (board.stale) {
     header.append(el('p', { id: 'stale-banner', class: 'stale', role: 'status' }, [
       'This update is older than the latest 7:30 AM PT run.',
     ]));
+  }
+  if (board.loadWarning) {
+    header.append(el('p', { id: 'load-error', class: 'load-error', role: 'alert' }, [board.loadWarning]));
   }
   if (board.warnings?.length) {
     header.append(el('p', { id: 'data-warning', class: 'load-error', role: 'alert' }, [board.warnings.join(' ')]));
@@ -569,11 +568,9 @@ function closeFilters() {
 async function logout() {
   closeFilters();
   await fetch('/api/logout', { method: 'POST' }).catch(() => {});
-  await clearCachedBoard();
   state.board = null;
   state.selected = null;
   state.expanded = '';
-  state.showingCache = false;
   state.query = '';
   state.bucket = '';
   state.techs.clear();
@@ -626,41 +623,6 @@ function visibleRos() {
     models: [...state.models],
     payments: [...state.payments],
   });
-}
-
-const DATA_CACHE = 'ro-board-data-v1';
-
-async function readCachedBoard() {
-  if (!('caches' in window)) return null;
-  try {
-    const cache = await caches.open(DATA_CACHE);
-    const hit = await cache.match('/api/board');
-    return hit ? hit.json() : null;
-  } catch {
-    return null;
-  }
-}
-
-async function rememberBoard(board) {
-  if (!('caches' in window)) return;
-  try {
-    const cache = await caches.open(DATA_CACHE);
-    await cache.put('/api/board', new Response(JSON.stringify(board), {
-      headers: { 'content-type': 'application/json' },
-    }));
-  } catch {
-    // cache is a convenience; the network copy still shows
-  }
-}
-
-async function clearCachedBoard() {
-  if (!('caches' in window)) return;
-  try {
-    const cache = await caches.open(DATA_CACHE);
-    await cache.delete('/api/board');
-  } catch {
-    // ignore
-  }
 }
 
 function findRo(number) {

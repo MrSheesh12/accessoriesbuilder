@@ -88,13 +88,18 @@ When you are ready for live orders, set `DEMO_MODE` to `0` and redeploy. An empt
 - `SHEET_TAB` (optional, default `RO Board`)
 - `APP_PASSCODE`
 - `SESSION_SECRET`
-- `DEMO_MODE` (optional; `1` serves fake sample data)
+- `DEMO_MODE` (optional; `1` serves fake sample data, ignored when `SHEET_ID` is set)
+- `DEMO_SNAPSHOT_AT` (optional; overrides the fake snapshot time)
 
-The passcode is stored in a signed HttpOnly, Secure, SameSite=Lax cookie for 30 days. Logout revokes that cookie. Wrong guesses are rate-limited. Every data route requires the cookie. `/healthz` and the login page do not. Customer names, VINs, and secrets are not written to the logs.
+The passcode is stored in a stateless signed cookie: HttpOnly, Secure, SameSite=Lax, 30 days. Logout clears that cookie in the browser. About five wrong guesses per minute are allowed for each IP. Customer names, VINs, and the service-account JSON are not written to the logs.
+
+`DEMO_MODE=1` serves fake data and can run with no passcode. If `SHEET_ID` is set, demo mode is ignored and the process will not start unless `APP_PASSCODE`, `SESSION_SECRET`, and `GOOGLE_SERVICE_ACCOUNT_JSON` are set too. `DEMO_SNAPSHOT_AT` overrides the fake snapshot time, and only while demo mode is actually on.
+
+The phone caches the app shell so “Waking up the board…” appears during a cold start. Repair-order rows are not stored on the phone. The server keeps the last good sheet copy for 5 minutes and, if a refresh fails, shows that copy with its as-of time and a warning.
 
 The snapshot time is cell B1. A run is stale when that time is older than the latest 7:30 AM Pacific scheduled update (Monday–Saturday; Sunday uses Saturday). Jobs may finish up to 20 minutes late; the cutoff stays 7:30.
 
-Empty buckets still show a chip with 0. Blank customer and vehicle show as Unknown customer and Unknown vehicle. Blank salesperson and parts status show as a dash.
+Every bucket chip stays visible. Blank customer and vehicle show as Unknown customer and Unknown vehicle. Blank salesperson and parts status show as a dash. If an RO's lines disagree on the bucket, it is counted once in the earliest bucket.
 
 ## Add to the Home Screen
 

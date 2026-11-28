@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { COOKIE_MAX_AGE, COOKIE_NAME, createAuth, readCookie } from './lib/auth.js';
+import { resolveConfig } from './lib/config.js';
 import { bucketCounts, filterOptions, FLAG_LABELS, parseGrid } from './lib/parse.js';
 import { sampleGrid } from './lib/sample.js';
 import { fetchSheetGrid } from './lib/sheets.js';
@@ -35,11 +36,13 @@ const PUBLIC_FILES = new Set([
   '/icon-512.png',
 ]);
 
-const demo = /^(1|true|yes)$/i.test(String(process.env.DEMO_MODE || '').trim());
-const auth = process.env.SESSION_SECRET
+const activeConfig = resolveConfig(process.env);
+const demo = activeConfig.demo;
+const openGate = activeConfig.open;
+const auth = activeConfig.passcode && activeConfig.secret
   ? createAuth({
-    secret: process.env.SESSION_SECRET,
-    passcode: process.env.APP_PASSCODE || '',
+    secret: activeConfig.secret,
+    passcode: activeConfig.passcode,
   })
   : null;
 
@@ -63,8 +66,6 @@ async function handle(req, res) {
     return login(req, res);
   }
   if (req.method === 'POST' && url.pathname === '/api/logout') {
-    const token = readCookie(req.headers.cookie, COOKIE_NAME);
-    if (auth && token) auth.revokeSession(token);
     res.setHeader('Set-Cookie', sessionCookie('', true));
     return sendJson(res, 200, { ok: true });
   }
@@ -83,7 +84,7 @@ async function handle(req, res) {
   if (!PUBLIC_FILES.has(url.pathname)) {
     res.writeHead(302, {
       location: '/',
-      'cache-control': 'no-store',
+      'cache-control': 'private, no-store',
       'x-robots-tag': 'noindex, nofollow',
     });
     res.end();
@@ -146,6 +147,7 @@ export async function loadBoard(refresh) {
       flagLabels: FLAG_LABELS,
       warnings: parsed.warnings,
       loadWarning: '',
+      gate: !openGate,
       ros: parsed.ros,
       fetchedAt: new Date(now).toISOString(),
     };
@@ -157,7 +159,7 @@ export async function loadBoard(refresh) {
       return {
         ...cache.payload,
         fromCache: true,
-        loadWarning: 'Could not refresh the sheet. Showing the last copy.',
+        loadWarning: `Could not refresh the sheet. Showing the copy as of ${cache.payload.lastUpdated || 'an unknown time'}.`,
       };
     }
     throw error;
@@ -165,7 +167,7 @@ export async function loadBoard(refresh) {
 }
 
 async function loadGrid() {
-  if (demo) return sampleGrid();
+  if (demo) return sampleGrid(activeConfig.snapshotAt);
   const sheetId = process.env.SHEET_ID || '';
   const serviceAccountJson = process.env.GOOGLE_SERVICE_ACCOUNT_JSON || '';
   if (!sheetId || !serviceAccountJson) {
@@ -179,6 +181,7 @@ async function loadGrid() {
 }
 
 function authed(req) {
+  if (openGate) return true;
   if (!auth) return false;
   return auth.verifySession(readCookie(req.headers.cookie, COOKIE_NAME));
 }
@@ -207,7 +210,7 @@ function sendJson(res, status, body) {
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
     'content-length': Buffer.byteLength(payload),
-    'cache-control': 'no-store',
+    'cache-control': 'private, no-store',
     'x-content-type-options': 'nosniff',
     'referrer-policy': 'no-referrer',
     'x-frame-options': 'DENY',
@@ -279,7 +282,7 @@ function safePublicPath(pathname) {
 function sendText(res, status, text) {
   res.writeHead(status, {
     'content-type': 'text/plain; charset=utf-8',
-    'cache-control': 'no-store',
+    'cache-control': 'private, no-store',
     'x-content-type-options': 'nosniff',
   });
   res.end(text);
@@ -314,9 +317,14 @@ function loadLocalEnv(file) {
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
+  if (!activeConfig.ok) {
+    console.error(`ro-board refused to start. Missing ${activeConfig.missing.join(', ')}.`);
+    process.exit(1);
+  }
   const port = Number(process.env.PORT) || 3000;
   const server = createServer();
   server.listen(port, '0.0.0.0', () => {
-    console.log(`ro-board listening on ${port} (${demo ? 'demo' : 'live'})`);
+    const mode = openGate ? 'demo-open' : (demo ? 'demo' : 'live');
+    console.log(`ro-board listening on ${port} (${mode})`);
   });
 }

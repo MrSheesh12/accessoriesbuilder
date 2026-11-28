@@ -6,18 +6,13 @@ export function createAuth({
   secret,
   passcode,
   now = () => Date.now(),
-  maxFails = 8,
-  windowMs = 15 * 60 * 1000,
+  maxFails = 5,
+  windowMs = 60 * 1000,
 } = {}) {
   if (!secret) {
     throw new Error('SESSION_SECRET is required');
   }
   const fails = new Map();
-  const revoked = new Set();
-
-  function fingerprint(token) {
-    return crypto.createHash('sha256').update(String(token)).digest('hex');
-  }
 
   function signSession(exp = now() + THIRTY_DAYS_MS) {
     const body = Buffer.from(JSON.stringify({ v: 1, exp })).toString('base64url');
@@ -25,12 +20,8 @@ export function createAuth({
     return `${body}.${sig}`;
   }
 
-  function revokeSession(token) {
-    if (token) revoked.add(fingerprint(token));
-  }
-
   function verifySession(token) {
-    if (!token || typeof token !== 'string' || revoked.has(fingerprint(token))) return false;
+    if (!token || typeof token !== 'string') return false;
     const parts = token.split('.');
     if (parts.length !== 2) return false;
     const [body, sig] = parts;
@@ -61,9 +52,6 @@ export function createAuth({
     const current = entry && entry.resetAt > clock ? entry : { count: 0, resetAt: clock + windowMs };
     current.count += 1;
     fails.set(key, current);
-    if (current.count >= maxFails) {
-      return { ok: false, limited: true, retryAfter: Math.ceil((current.resetAt - clock) / 1000) };
-    }
     return { ok: false, limited: false };
   }
 
@@ -74,7 +62,7 @@ export function createAuth({
     }
   }
 
-  return { signSession, verifySession, checkPasscode, revokeSession };
+  return { signSession, verifySession, checkPasscode };
 }
 
 function safeEqual(left, right) {

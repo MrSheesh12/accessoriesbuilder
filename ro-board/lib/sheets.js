@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 
-const SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets.readonly';
+export const SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets.readonly';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 
 /** Quote a tab name for an A1 range. Read-only; this module never writes. */

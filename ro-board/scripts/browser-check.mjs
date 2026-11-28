@@ -70,14 +70,13 @@ try {
     if (!/7:30 AM PT/.test(stale)) throw new Error(`missing stale copy: ${stale}`);
     const updated = await page.$eval('#updated', (node) => node.textContent);
     if (!/ PT$/.test(updated)) throw new Error(`missing PT stamp: ${updated}`);
-    const needsPricing = await page.$eval('[data-bucket="needs-pricing"]', (node) => node.textContent);
-    if (!/0/.test(needsPricing)) throw new Error(`empty bucket missing 0: ${needsPricing}`);
-
-    await page.click('[data-bucket="needs-pricing"]');
+    const bucketCount = await page.$$eval('[data-bucket]', (nodes) => nodes.length);
+    if (bucketCount < 8) throw new Error(`expected every bucket chip, saw ${bucketCount}`);
+    await setSearch(page, 'zzzz-no-such');
     await page.waitForSelector('#empty-state');
     const empty = await page.$eval('#empty-state', (node) => node.textContent);
-    if (!/Needs pricing/.test(empty)) throw new Error(empty);
-    await page.click('[data-bucket="needs-pricing"]');
+    if (!/match/i.test(empty)) throw new Error(empty);
+    await setSearch(page, '');
 
     await page.click('[data-bucket="approval-waiting"]');
     await page.waitForFunction(() => {

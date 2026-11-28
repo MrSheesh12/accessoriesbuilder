@@ -100,9 +100,8 @@ test('bucket counts follow the shop order and flags count repair orders once', (
   const { ros } = parseGrid(sampleGrid());
   const counts = bucketCounts(ros);
   assert.deepEqual(counts.map((bucket) => bucket.label), [...BUCKETS, 'Flags']);
-  assert.deepEqual(counts.map((bucket) => bucket.count), [0, 1, 1, 1, 0, 2, 1, 1, 6]);
-  assert.equal(counts.find((bucket) => bucket.label === 'Needs pricing').count, 0);
-  assert.equal(counts.find((bucket) => bucket.label === 'Scheduled').count, 0);
+  assert.deepEqual(counts.map((bucket) => bucket.count), [1, 1, 1, 1, 1, 2, 1, 1, 6]);
+  assert.ok(counts.filter((bucket) => bucket.id !== 'flags').every((bucket) => bucket.count >= 1));
 });
 
 test('within a bucket, the oldest days open come first', () => {
@@ -121,9 +120,25 @@ test('within a bucket, the oldest days open come first', () => {
 test('sample board models the two source repair orders and covers every bucket', () => {
   const { lastUpdated, ros } = parseGrid(sampleGrid());
   assert.equal(lastUpdated, SAMPLE_UPDATED);
-  assert.equal(ros.length, 7);
-  assert.equal(ros.some((ro) => ro.bucket === 'Needs pricing'), false);
-  assert.equal(ros.some((ro) => ro.bucket === 'Scheduled'), false);
+  assert.equal(ros.length, 9);
+  for (const bucket of BUCKETS) {
+    assert.equal(ros.filter((ro) => ro.bucket === bucket).length >= 1, true, bucket);
+  }
+  const flags = new Set(ros.flatMap((ro) => ro.flags));
+  for (const flag of ['no_tech', 'zero_line', 'wrong_labor_type', 'customer_not_updated', 'return_needed', 'unpaid_7d', 'no_prices', 'placeholder_customer']) {
+    assert.equal(flags.has(flag), true, flag);
+  }
+  const hales = ros.filter((ro) => ro.customer.endsWith(' Hale'));
+  assert.equal(hales.length, 2);
+  const vinA = ros.find((ro) => ro.vin.endsWith('A00951'));
+  const vinB = ros.find((ro) => ro.vin.endsWith('A00952'));
+  const tailA = vinA.vin.slice(-6);
+  const tailB = vinB.vin.slice(-6);
+  const diffs = [...tailA].filter((char, index) => char !== tailB[index]).length;
+  assert.equal(diffs, 1);
+  const mixed = ros.find((ro) => ro.ro === '931610');
+  assert.equal(mixed.bucket, 'Needs pricing');
+  assert.equal(mixed.lines.length, 2);
 
   const approval = ros.find((ro) => ro.ro === '930773');
   assert.equal(approval.bucket, 'Approval & Waiting');

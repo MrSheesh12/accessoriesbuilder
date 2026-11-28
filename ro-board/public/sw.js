@@ -1,5 +1,4 @@
-const SHELL = 'ro-board-shell-v1';
-const DATA = 'ro-board-data-v1';
+const SHELL = 'ro-board-shell-v2';
 const FILES = [
   '/',
   '/styles.css',
@@ -16,15 +15,20 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter((key) => key !== SHELL).map((key) => caches.delete(key)));
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
-  if (url.pathname === '/sw.js') return;
-  if (url.pathname === '/api/board') {
-    event.respondWith(networkThenData(event.request));
+  if (url.origin !== self.location.origin) return;
+  if (event.request.method !== 'GET') return;
+  if (url.pathname === '/healthz' || url.pathname.startsWith('/api/')) return;
+  if (event.request.mode === 'navigate') {
+    event.respondWith(networkOrShell(event.request));
     return;
   }
   if (FILES.includes(url.pathname)) {
@@ -32,18 +36,18 @@ self.addEventListener('fetch', (event) => {
   }
 });
 
-async function networkThenData(request) {
-  const cache = await caches.open(DATA);
+async function networkOrShell(request) {
   try {
     const response = await fetch(request);
-    if (response.ok) await cache.put('/api/board', response.clone());
+    const cache = await caches.open(SHELL);
+    if (response.ok) cache.put('/', response.clone());
     return response;
   } catch {
-    const cached = await cache.match('/api/board');
+    const cache = await caches.open(SHELL);
+    const cached = await cache.match('/');
     if (cached) return cached;
-    return new Response(JSON.stringify({ error: 'unavailable' }), {
-      status: 503,
-      headers: { 'content-type': 'application/json' },
+    return new Response('<!doctype html><title>RO Board</title><p>Waking up the board…</p>', {
+      headers: { 'content-type': 'text/html; charset=utf-8' },
     });
   }
 }
